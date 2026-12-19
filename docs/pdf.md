@@ -13,6 +13,16 @@ Las carpetas agrupan los PDF por la especialidad registrada en la obra. En móvi
 - Para comparar, selecciona dos archivos y pulsa **Comparar**. La selección se mantiene al cambiar de carpeta o de estado. Para ver dos versiones del mismo plano, busca su código y elige **Filtros → Todas las revisiones**. Quita una selección con la cruz junto al código.
 - La consulta, la descarga y la comparación manual no envían contenido a Luna. **Nueva revisión** y **Cargar documentos** requieren permiso de carga.
 
+## Formulario estándar A / B / C
+
+La portada de RDI Facil sigue la familia de formularios de obra revisada para la aplicación. Es una referencia de trabajo, sin carácter de norma nacional. El PDF es de impresión y lectura. Los campos se editan en la app.
+
+- **A · Solicitud.** En la ficha, abre **Datos de emisión y contrato**. Completa empresa, ID del proyecto, nombre y número de contrato, destinatario, referencias adicionales, prioridad y fecha requerida. La obra, el autor, el cargo y las firmas provienen de los registros de la aplicación. La fecha de emisión se asigna al emitir. En **Adjuntos e incidencia** describe los anexos externos y su número de páginas, marca el efecto declarado en costo, plazo u otros y explica su alcance. Los anexos externos se registran como referencia y se entregan por separado. El primer recorte confirmado aparece en la portada y todos se incluyen ampliados. Las páginas internas de anexo se cuentan automáticamente. La solicitud se guarda y firma con el flujo habitual.
+- **B · Respuesta.** Después de la emisión, abre la ficha desde **RDI**. Oficina Técnica o Administración pueden pulsar **Registrar respuesta** e ingresar la contestación recibida, el nombre de quien responde, fecha, cargo, referencia de firma y adjuntos. Los espacios permanecen vacíos en la emisión original. Una referencia de firma identifica una constancia externa y no firma por otra persona.
+- **C · Evaluación y distribución.** En el mismo diálogo se puede indicar el resultado de la revisión, responsable, fecha, observaciones, necesidad de otra RDI o modificación de obra y hasta 24 destinatarios con fechas y constancias de firma. Las marcas son informativas. No crean otra solicitud ni envían mensajes. Usa **Actualizar seguimiento** para sumar un registro posterior y **Versiones** para revisar los registros anteriores.
+
+**Descargar PDF** conserva el archivo emitido. **PDF de seguimiento** genera una copia identificada con la última respuesta y evaluación sin modificar el original, su folio ni sus firmas. Si hay cambios simultáneos, la app exige revisar la actualización previa antes de aceptar otro registro. Los campos extensos se trasladan completos a un anexo. Cuando no se conocen datos administrativos, quedan disponibles para completar sin inventarlos.
+
 ## Plantilla de empresa
 
 Cada obra empieza con el formato de RDI Facil. Solo Administración puede cambiarlo, incluso si Oficina o Terreno tienen permiso para cargar documentos.

@@ -165,3 +165,85 @@ test('Vista previa de varias páginas conserva la última línea, sin folio ni f
   assert.match(body, /Pág\. 2 de /)
   assert.doesNotMatch(body, /RDI-015|Jefe de terreno|Camila Soto/)
 })
+
+test('El anexo PDF reproduce solo la zona adjunta de la revisión citada y exige su original', async () => {
+  const r = rdi()
+  const s = r.content.sources[0]
+  s.attached = true
+  s.rect = [0.1, 0.1, 0.4, 0.3]
+  const discarded = r.content.sources[2]
+  discarded.attached = true
+  discarded.rect = s.rect
+  const bytes = await readFile('fixtures/A-103-05.pdf')
+  await assert.rejects(renderRdi(r, site), /recorte adjunto/)
+  let calls = 0
+  const output = await renderRdi(r, site, false, async (source) => {
+    calls++
+    assert.equal(source, s)
+    return (await inspectPdf(bytes, s.page, s.rect)).image
+  })
+  assert.equal(calls, 1)
+  const { pages, text } = await inspectPdf(output, 2)
+  assert.equal(pages, 2)
+  assert.match(text, /RECORTE DEL PLANO/)
+  assert.match(text, /A-103\s*\/\s*Rev\. 04\s*\/\s*Pág\. 1/)
+  assert.doesNotMatch(text, /A-107/)
+  assert.ok((await PDFDocument.load(output)).getPage(1).node.normalizedEntries().XObject.keys().length)
+})
+
+test('El formulario A/B/C reserva los campos humanos y conserva el detalle extenso en el anexo', async () => {
+  const r = rdi()
+  r.content.form = {
+    company: 'Constructora Ejemplo',
+    contract: 'Contrato ABC',
+    priority: 'Alta',
+    required: '2027-03-15',
+    impacts: ['Costo'],
+    impactNote: 'Consulta de valor',
+  }
+  const original = await renderRdi(r, site)
+  const first = (await inspectPdf(original, 1)).text
+  for (const part of [
+    'A.1',
+    'A.2',
+    'A.3',
+    'A.4',
+    'A.5',
+    'A.6',
+    'A.7',
+    'A.8',
+    'B.1',
+    'B.2',
+    'B.3',
+    'C.1',
+    'C.2',
+    'Contrato ABC',
+    '15-03-2027',
+  ])
+    assert.ok(first.includes(part), part)
+  assert.doesNotMatch(first, /COPIA DE SEGUIMIENTO/)
+  r.events = [
+    ...r.events,
+    {
+      ...signatures[2],
+      action: 'Seguimiento B y C',
+      follow: {
+        answer: 'Confirmación de ejemplo. '.repeat(85) + 'Última línea.',
+        responder: 'Proyectista',
+        date: '2027-03-14',
+        distribution: Array.from({ length: 6 }, (_, i) => ({
+          name: 'Destinatario ' + i,
+          date: '2027-03-15',
+          signature: '',
+        })),
+      },
+    },
+  ]
+  const tracking = await renderRdi(r, site)
+  const { pages, text } = await inspectPdf(tracking, 1)
+  assert.match(text, /COPIA DE SEGUIMIENTO/)
+  const extra = []
+  for (let i = 2; i <= pages; i++) extra.push((await inspectPdf(tracking, i)).text)
+  assert.match(extra.join(' '), /Última línea\./)
+  assert.match(extra.join(' '), /Destinatario 5/)
+})

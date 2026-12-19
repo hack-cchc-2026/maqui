@@ -100,3 +100,26 @@ test('La carátula emitida conserva folio, referencias y firmas aunque no haya c
   assert.match(text, /A-102/)
   assert.doesNotMatch(text, /Vista previa/)
 })
+
+test('La portada corporativa conserva el recorte en el anexo de la revisión citada', async () => {
+  const document = structuredClone(rdi)
+  const source = document.content.sources[0]
+  source.attached = true
+  source.rect = [0, 0, 1, 0.1]
+  const bytes = await (await form()).save()
+  const result = await renderCorporate(document, site, template, bytes, async (s) => {
+    assert.deepEqual(s, source)
+    return (await inspectPdf(bytes, 1, s.rect)).image
+  })
+  const pdf = await PDFDocument.load(result)
+  assert.deepEqual(pdf.getPage(0).getSize(), { width: 612, height: 792 })
+  const last = await inspectPdf(result, pdf.getPageCount())
+  assert.match(last.text, /RECORTE DEL PLANO/)
+  assert.match(last.text, /A-102/)
+  assert.ok(
+    pdf
+      .getPage(pdf.getPageCount() - 1)
+      .node.normalizedEntries()
+      .XObject.keys().length,
+  )
+})

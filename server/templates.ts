@@ -1,8 +1,8 @@
 import { labels, type Template } from '../lib/template'
-import type { Rdi } from '../lib/types'
+import type { Rdi, Source } from '../lib/types'
 import { readFileBytes, storeFile, type Scope } from './db'
 import { allowed, ensure, Problem, type Command } from './input'
-import { renderRdi } from './pdf'
+import { inspectPdf, renderRdi } from './pdf'
 import { renderCorporate, validateTemplatePdf } from './template-pdf'
 
 export async function activeTemplate({ q, site }: Scope) {
@@ -45,8 +45,13 @@ export async function changeTemplate(
 }
 
 export async function renderForSite(ctx: Scope, r: Rdi, template?: Template) {
-  if (!template) return renderRdi(r, ctx.site)
-  return renderCorporate(r, ctx.site, template, await readFileBytes(ctx, template.id))
+  const readDetail = async (s: Source) => {
+    ensure(s.rect, 'Faltan las coordenadas del recorte.', 422)
+    const bytes = await readFileBytes(ctx, s.docId)
+    return (await inspectPdf(bytes, s.page, s.rect)).image
+  }
+  if (!template) return renderRdi(r, ctx.site, false, readDetail)
+  return renderCorporate(r, ctx.site, template, await readFileBytes(ctx, template.id), readDetail)
 }
 
 // Solo indicaciones de formato del catálogo cerrado. Ni el fichero ni su nombre son instrucciones.

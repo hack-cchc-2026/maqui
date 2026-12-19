@@ -1,3 +1,4 @@
+import type { RequestFields, FollowFields } from './rdi-form'
 import type { Template } from './template'
 export type Role = 'field' | 'office' | 'admin'
 export const roles = {
@@ -55,9 +56,22 @@ export type Issue = Topic & {
   context?: string
   clarification?: { previous: string; question: string; reply: string }
 }
-export type Content = Topic & { background: string; question: string; pending: string; sources: Source[] }
+export type Content = Topic & {
+  form?: RequestFields
+  background: string
+  question: string
+  pending: string
+  sources: Source[]
+}
 export type State = 'draft' | 'office' | 'admin' | 'returned' | 'approved' | 'issued' | 'closed'
-export type Event = { by: Member; at: string; version: number; action: string; reason?: string }
+export type Event = {
+  by: Member
+  at: string
+  version: number
+  action: string
+  reason?: string
+  follow?: FollowFields
+}
 export type Rdi = {
   id: string
   issueId: string

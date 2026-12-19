@@ -38,7 +38,7 @@ export const outcomes = {
   clear: 'Consulta resuelta',
   similar: 'RDI similar existente',
 }
-export const fields: Record<Exclude<keyof Content, 'sources'>, string> = {
+export const fields: Record<Exclude<keyof Content, 'sources' | 'form'>, string> = {
   subject: 'Asunto',
   element: 'Elemento',
   location: 'Ubicación',
@@ -75,7 +75,7 @@ export function nextRole(r: Rdi) {
         : ''
 }
 export const clean = (s: string) => s.normalize('NFD').replace(/\p{M}/gu, '').toLowerCase()
-export const fileUrl = (kind: 'doc' | 'rdi' | 'preview', id: string) =>
+export const fileUrl = (kind: 'doc' | 'rdi' | 'preview' | 'follow', id: string) =>
   '/api/file?' + kind + '=' + encodeURIComponent(id)
 export function Pill({ state }: { state: State }) {
   return <span className={'pill ' + state}>{statuses[state]}</span>

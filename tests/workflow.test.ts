@@ -337,3 +337,41 @@ test('Dos consultas manuales en lugares distintos generan PDF y circuitos indepe
     assert.doesNotMatch(page.text, r === a ? /502/ : /304/)
   }
 })
+
+test('Seguimiento posterior, con permisos, historial por registro y emisión inmutable', async () => {
+  const session = { siteId: 'robles', userId: 'office' }
+  let r = await single('office')
+  const follow = {
+    answer: 'Respuesta de ejemplo',
+    responder: 'Oficina de proyectos',
+    date: '2027-02-01',
+    outcome: 'Cumple',
+  }
+  const annotate = (role: Role, current: Rdi, record = follow) =>
+    request(role, 'follow', { id: current.id, events: current.events.length, follow: record })
+  await assert.rejects(annotate('admin', r), /después de emitir/)
+  r = await step('office', r, 'save', {
+    content: {
+      ...r.content,
+      question: '¿Qué ancho corresponde?',
+      form: { priority: 'Media', contract: 'Contrato principal', impacts: ['Plazo'] },
+    },
+  })
+  r = await step('office', r)
+  r = await step('admin', r)
+  r = await step('admin', r, 'issue')
+  const bytes = (await download(session, 'rdi', r.id)).bytes
+  await assert.rejects(download(session, 'follow', r.id), /seguimiento/)
+  await assert.rejects(annotate('field', r), /permiso/)
+  const first = lookup(await annotate('office', r), r.id)
+  assert.equal(first.events.at(-1)?.follow?.answer, follow.answer)
+  await assert.rejects(annotate('admin', r, { ...follow, answer: 'otra' }), /actualizó/)
+  const second = lookup(await annotate('admin', first, { ...follow, answer: 'Segunda constancia' }), r.id)
+  assert.equal(second.events.at(-2)?.follow?.answer, follow.answer)
+  assert.equal(second.events.at(-1)?.by.role, 'admin')
+  assert.deepEqual(second.signatures, r.signatures)
+  assert.deepEqual(second.versions, r.versions)
+  assert.equal(second.folio, r.folio)
+  assert.deepEqual((await download(session, 'rdi', r.id)).bytes, bytes)
+  assert.notDeepEqual((await download(session, 'follow', r.id)).bytes, bytes)
+})

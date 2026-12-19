@@ -29,6 +29,7 @@ import {
 import { roles, type Doc, type Rdi, type Workspace, type Issue, type Content, type Crop } from '@/lib/types'
 import { type Item, Modal, Avatar, task, docItem, fileUrl, Library, when, nextRole } from './common'
 import { Interview, Findings, Versions, Diff, Editor, List } from './cases'
+import { FollowForm } from './RdiForm'
 import { proposal } from './proposal'
 import Building from './Building'
 import { Docs } from './Documents'
@@ -73,6 +74,7 @@ type Dialog =
   | 'profile'
   | 'site'
   | 'changes'
+  | 'follow'
   | 'history'
   | 'context'
   | 'viewer'
@@ -504,6 +506,10 @@ function Desk({ initial }: { initial: Workspace }) {
     explain(i.text)
   }
   function action(kind: string) {
+    if (kind === 'follow') {
+      popup('follow')
+      return
+    }
     if (kind === 'history') {
       popup('history')
       return
@@ -937,7 +943,7 @@ function Desk({ initial }: { initial: Workspace }) {
         <Modal
           wide={dialog === 'viewer' || dialog === 'upload' || dialog === 'template'}
           close={() => {
-            if (!bulkBusy && !(dialog === 'template' && busy)) popup()
+            if (!bulkBusy && !((dialog === 'template' || dialog === 'follow') && busy)) popup()
           }}
           title={
             {
@@ -948,6 +954,7 @@ function Desk({ initial }: { initial: Workspace }) {
               profile: credentials ? 'Cambiar perfil' : 'Mi cuenta',
               site: 'Elegir obra',
               changes: 'Revisar propuesta',
+              follow: 'Respuesta y seguimiento',
               history: 'Versiones y aprobaciones',
               context: 'Aportar contexto',
               viewer: items.length > 1 ? 'Comparar documentos' : items[0]?.label || 'Visor',
@@ -1208,6 +1215,19 @@ function Desk({ initial }: { initial: Workspace }) {
                 Confirmar cierre
               </button>
             </>
+          )}
+          {dialog === 'follow' && r && (
+            <FollowForm
+              r={r}
+              busy={busy}
+              submit={(follow, events) =>
+                perform(async () => {
+                  await call('follow', { id: r.id, events, follow })
+                  popup()
+                  notify('Seguimiento guardado · Se conserva la emisión original')
+                })
+              }
+            />
           )}
           {dialog === 'history' && r && <Versions r={r} />}
           {dialog === 'changes' && data && proposed && (

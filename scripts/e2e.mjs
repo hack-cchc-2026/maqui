@@ -67,6 +67,16 @@ async function main() {
   await subject.waitFor()
   elapsed.editorMs = Date.now() - at
   await subject.fill('Coordinación de vano V-01')
+  if (!cloud) {
+    await p.getByText('Datos de emisión y contrato', { exact: true }).click()
+    await ui.field('Nombre del contrato').fill('Obra de ensayo')
+    await p.getByRole('combobox', { name: 'Prioridad', exact: true }).selectOption('Alta')
+    await ui.field('Fecha requerida de respuesta').fill('2027-02-15')
+    await p.getByText('A.5 y A.6 · Adjuntos e incidencia', { exact: true }).click()
+    await ui.field('Plazo').check()
+    await ui.field('Detalle de incidencia').fill('Reprogramar el pedido')
+    await capture('02-formulario')
+  }
   await waitAnalysis()
   elapsed.analysisMs = Date.now() - at
   console.log('Editor y resultado', elapsed)
@@ -124,6 +134,34 @@ async function main() {
     [2, 2, 3],
   )
   assert(!issued.content.sources.some((s) => s.code === 'A-107'))
+  if (!cloud) {
+    assert.equal(issued.content.form.priority, 'Alta')
+    assert.match(text, /Obra de ensayo/)
+    assert.match(text, /Reprogramar el pedido/)
+    await ui.click('Registrar respuesta')
+    const modal = p.locator('dialog')
+    await modal.getByLabel('Respuesta recibida *').fill('Respuesta de ensayo para comprobar el seguimiento.')
+    await modal.getByLabel('Nombre de quien responde *').fill('Proyectista de ensayo')
+    await modal.getByLabel('Fecha de respuesta *').fill('2027-02-14')
+    await modal.getByRole('combobox', { name: 'Evaluación', exact: true }).selectOption('Cumple')
+    await ui.click('Agregar destinatario')
+    await modal.getByLabel('Destinatario *').fill('Encargado de calidad')
+    await p.setViewportSize({ width: 390, height: 844 })
+    assert(await modal.evaluate((el) => el.scrollWidth <= el.clientWidth + 1))
+    await ui.click('Guardar seguimiento')
+    await modal.waitFor({ state: 'hidden' })
+    await ui.see('Actualizar seguimiento')
+    const follow = await p.getByRole('link', { name: 'PDF de seguimiento' }).getAttribute('href')
+    const receipt = await p.request.get(kit.url + follow)
+    assert.equal(receipt.status(), 200)
+    const path = kit.out + '/seguimiento.pdf'
+    writeFileSync(path, await receipt.body())
+    const updated = execFileSync('pdftotext', [path, '-'], { encoding: 'utf8' })
+    assert.match(updated, /Proyectista de ensayo/)
+    assert.match(updated, /Encargado de calidad/)
+    assert.deepEqual(bytes, await (await p.request.get(kit.url + link)).body())
+    console.log('Seguimiento ABC en móvil y PDF original inmutable verificados')
+  }
   await p.context().close()
   if (!cloud) {
     await kit.stop()

@@ -1,3 +1,4 @@
+import { canFollow, followEvent } from '../lib/rdi-form'
 import { rememberAnswer } from './context'
 import { MAX_DOCUMENT_PAGES } from '../lib/document-limits'
 import { canUploadDocuments } from '../lib/types'
@@ -6,7 +7,7 @@ import type { Issue, Workspace, Rdi, Crop } from '../lib/types'
 import { allowed, ensure, Problem, type Command } from './input'
 import { addDocument, hash, readFileBytes, scoped, storeFile, type Scope, type Session } from './db'
 import { workspace, persist, insertTopic, documents } from './repository'
-import { advance, alerts, draft, responsible } from './workflow'
+import { advance, alerts, draft, responsible, event } from './workflow'
 import { analyze, split } from './analysis'
 import { conflicts, place, kind, openingCode } from './topics'
 import { activeTemplate, changeTemplate, renderForSite } from './templates'
@@ -246,6 +247,24 @@ export async function execute(
     const { q, site, user } = ctx
     const extra: { ids?: string[]; focus?: string } = {}
     switch (input.action) {
+      case 'follow': {
+        allowed(canFollow(user.role))
+        const r = record(await workspace(ctx), input.id)
+        ensure(r.state === 'issued', 'Registra la respuesta después de emitir la solicitud.')
+        const previous = followEvent(r)
+        if (isDeepStrictEqual(previous?.follow, input.follow)) break
+        ensure(
+          input.events === r.events.length,
+          'Otra persona actualizó el seguimiento. Revisa el historial antes de guardar.',
+        )
+        const log = { ...event(user, r.version, 'Seguimiento B y C'), follow: input.follow }
+        // Only append to the existing audit trail. Do not update the issued row or its file.
+        await q(
+          'insert into rdif.events(site_id,rdi_id,ordinal,version,member_id,snapshot) values ($1,$2,$3,$4,$5,$6::text::jsonb)',
+          [site.id, r.id, r.events.length, r.version, user.id, JSON.stringify(log)],
+        )
+        break
+      }
       case 'template':
       case 'standard':
         await changeTemplate(ctx, input)
@@ -322,7 +341,7 @@ export async function execute(
   })
 }
 
-export async function download(session: Session, kind: 'doc' | 'rdi' | 'preview', id: string) {
+export async function download(session: Session, kind: 'doc' | 'rdi' | 'preview' | 'follow', id: string) {
   return scoped(session, false, async (ctx) => {
     const { q, site } = ctx
     if (kind === 'doc') {
@@ -335,6 +354,13 @@ export async function download(session: Session, kind: 'doc' | 'rdi' | 'preview'
     }
     const w = await workspace(ctx)
     const r = record(w, id)
+    if (kind === 'follow') {
+      ensure(r.state === 'issued' && followEvent(r), 'Aún no hay seguimiento registrado.', 404)
+      return {
+        name: r.folio + '-seguimiento',
+        bytes: await renderForSite(ctx, r, w.issues.find((i) => i.id === r.issueId)?.template),
+      }
+    }
     if (kind === 'preview' && r.state !== 'issued')
       return {
         name: 'Vista-previa',

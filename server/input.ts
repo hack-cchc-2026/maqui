@@ -1,5 +1,6 @@
 import { MAX_DOCUMENT_PAGES } from '../lib/document-limits'
 import { labels } from '../lib/template'
+import { requestFields, followFields } from './form-input'
 import { z } from 'zod'
 
 export class Problem extends Error {
@@ -81,6 +82,7 @@ const source = z.strictObject({
   criterion: field.optional(),
 })
 const content = z.strictObject({
+  form: requestFields.optional(),
   subject: field,
   location: field,
   element: field,
@@ -149,6 +151,12 @@ export const command = z.discriminatedUnion('action', [
     attemptId: z.uuid().optional(),
     ...target,
     crop: z.strictObject(region).optional(),
+  }),
+  z.strictObject({
+    action: z.literal('follow'),
+    ...target,
+    events: z.number().int().nonnegative(),
+    follow: followFields,
   }),
   z.strictObject({ action: z.literal('save'), ...expected, content }),
   z.strictObject({ action: z.literal(['sign', 'issue']), ...expected }),

@@ -9,7 +9,7 @@ export const dynamic = 'force-dynamic'
 export const GET = (request: NextRequest) =>
   withErrors(request, async () => {
     const params = request.nextUrl.searchParams
-    const kinds = (['doc', 'rdi', 'preview'] as const).filter((k) => params.has(k))
+    const kinds = (['doc', 'rdi', 'preview', 'follow'] as const).filter((k) => params.has(k))
     ensure(kinds.length === 1, 'Selecciona un solo documento.', 400)
     const { bytes, name } = await download(await session(request), kinds[0], params.get(kinds[0])!)
     const preferred = request.headers.get(viewHeader)

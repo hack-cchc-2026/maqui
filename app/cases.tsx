@@ -1,3 +1,6 @@
+import { RequestForm, Attachments, FollowPanel, FollowInfo } from './RdiForm'
+import { describeForm } from '@/lib/rdi-form'
+import formCss from './RdiForm.module.css'
 import { useState, useRef, type ReactNode } from 'react'
 import { PagePreview } from './Documents'
 import result from './Results.module.css'
@@ -613,12 +616,21 @@ export function Editor({
               {dirty ? 'Cambios sin guardar' : 'Versión guardada'} · Los datos declarados requieren revisión.
             </small>
           )}
+          <div className={formCss.sub}>A · Solicitud de información</div>
           {input('subject')}
           <div className="half">
             {input('element')}
             {input('disciplines')}
           </div>
           {input('location')}
+          <RequestForm
+            r={r}
+            site={w.site.name}
+            form={data.form}
+            editable={editable}
+            change={(form) => change({ ...data, form })}
+          />
+          <div className={formCss.sub}>A.4 · Descripción y consulta</div>
           {input('text', 3)}
           {input('background', 4)}
           {data.sources.length ? (
@@ -635,6 +647,14 @@ export function Editor({
           )}
           {input('question', 3)}
           {input('pending', 2)}
+          <Attachments form={data.form} editable={editable} change={(form) => change({ ...data, form })} />
+          <div className={formCss.sub}>A.7 y A.8 · Firmas y toma de conocimiento</div>
+          <p className="muted">
+            {r.signatures.length
+              ? r.signatures.map((s) => s.by.name + ' · v' + s.version).join(' / ')
+              : 'Las aprobaciones se registran en el circuito de firmas.'}
+          </p>
+          <FollowPanel r={r} user={w.user} open={() => act('follow')} />
           {!complete && (
             <div className="bottom">
               {me ? (
@@ -715,6 +735,7 @@ export function Versions({ r }: { r: Rdi }) {
             {e.by.name} {e.by.email && <span>({e.by.email})</span>} · {when(e.at)}
           </small>
           {e.reason && <p>{e.reason}</p>}
+          {e.follow && <FollowInfo data={e.follow} />}
         </div>
       ))}
     </>
@@ -733,17 +754,19 @@ export function Diff({
 }) {
   return (
     <div>
-      {([...Object.keys(fields), 'sources'] as (keyof Content)[]).map((k) => {
+      {([...Object.keys(fields), 'form', 'sources'] as (keyof Content)[]).map((k) => {
         const render = (c: Content) =>
           k === 'sources'
             ? c.sources
                 .map((s) => s.code + ' rev. ' + s.rev + ' · pág. ' + s.page + ' ' + (s.value || s.note))
                 .join('\n')
-            : c[k]
+            : k === 'form'
+              ? describeForm(c.form)
+              : c[k]
         const changed = before && JSON.stringify(before[k]) !== JSON.stringify(after[k])
         return !onlyChanges || changed ? (
           <div className="entry" key={k}>
-            <b>{k === 'sources' ? 'Fuentes' : fields[k]}</b>
+            <b>{k === 'sources' ? 'Fuentes' : k === 'form' ? 'Datos de emisión y contrato' : fields[k]}</b>
             {changed && <del>{render(before) || 'Sin información'}</del>}
             <span className={changed ? 'newText' : ''}>{render(after) || 'Sin información'}</span>
             {skip && changed && (

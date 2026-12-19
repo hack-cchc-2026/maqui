@@ -1,9 +1,10 @@
+import { dateOnly, followEvent } from '../lib/rdi-form'
 import fontkit from '@pdf-lib/fontkit'
 import { PDFDocument, PDFName, PDFNumber, rgb } from 'pdf-lib'
 import type { Template } from '../lib/template'
 import type { Rdi, Site } from '../lib/types'
 import { inspectPdf } from './pdf'
-import { date, renderRdi, typesetter } from './pdf-emit'
+import { date, renderRdi, typesetter, type DetailReader } from './pdf-emit'
 import { pdfFonts } from './pdf-samples'
 
 async function background(bytes: Uint8Array) {
@@ -37,10 +38,11 @@ export async function renderCorporate(
   site: Site,
   template: Template,
   bytes: Uint8Array,
+  readDetail?: DetailReader,
 ): Promise<Uint8Array> {
   const { width, height, image } = await background(bytes)
   // Solo el mapa de bits procede del archivo subido. Nunca importar sus objetos ni acciones.
-  const pdf = await PDFDocument.load(await renderRdi(r, site, true))
+  const pdf = await PDFDocument.load(await renderRdi(r, site, true, readDetail))
   pdf.registerFontkit(fontkit)
   const font = await pdf.embedFont((await pdfFonts())[0], { subset: true })
   const wrap = typesetter(font)
@@ -51,7 +53,23 @@ export async function renderCorporate(
   const w = (width * h) / height
   const left = (width - w) / 2
   page.drawImage(await pdf.embedPng(image), { x: left, y: footer, width: w, height: h })
+  const form = r.content.form,
+    follow = followEvent(r)?.follow
   const values = {
+    company: form?.company || '',
+    projectId: form?.projectId || '',
+    contract: form?.contract || '',
+    contractId: form?.contractId || '',
+    recipient: form?.recipient || '',
+    priority: form?.priority || '',
+    required: dateOnly(form?.required),
+    references: form?.references || '',
+    attachments: form?.attachments || '',
+    impacts: [form?.impacts?.join(', '), form?.impactNote].filter(Boolean).join(' · '),
+    answer: follow?.answer || '',
+    responder: [follow?.responder, follow?.position, dateOnly(follow?.date)].filter(Boolean).join(' · '),
+    assessment: follow?.outcome || '',
+    distribution: follow?.distribution?.map((d) => d.name).join(', ') || '',
     ...r.content,
     site: site.name,
     author: r.author.name,
@@ -96,7 +114,10 @@ export async function renderCorporate(
       page.drawText(label, { font, size, x: start, y: top - size, color: ink })
     }
   }
-  const note = (r.folio || 'Vista previa · Sin emitir') + '    /    * Ver anexo completo'
+  const note =
+    (r.folio || 'Vista previa · Sin emitir') +
+    (follow ? '    /    COPIA DE SEGUIMIENTO' : '') +
+    '    /    * Ver anexo completo'
   const size = Math.min(9, (width - 10) / font.widthOfTextAtSize(note, 1))
   page.drawRectangle({ x: 0, y: 0, width, height: footer, color: ink })
   page.drawText(note, {
