@@ -1,0 +1,208 @@
+import { createHmac, randomBytes } from 'node:crypto'
+import { createClient } from '@supabase/supabase-js'
+import { NextRequest, NextResponse } from 'next/server'
+import { z } from 'zod'
+import { demo, scoped, type Session } from './db'
+import { command, Problem, allowed, ensure } from './input'
+import { AnalysisError } from './analysis'
+import { workspace } from './repository'
+import { execute } from './service'
+
+const noStore = { 'Cache-Control': 'private, no-store' }
+const localKey = globalThis as typeof globalThis & { rdifDemoKey?: Buffer }
+const sign = (userId: string, site: string) =>
+  createHmac('sha256', (localKey.rdifDemoKey ??= randomBytes(32)))
+    .update(userId + '|' + site)
+    .digest('hex')
+const demoCookie = 'rdif-demo'
+const sessionCookie = 'rdif-session'
+const siteCookie = 'rdif-site'
+function validateRequest(req: NextRequest) {
+  const host = req.headers.get('host')
+  if (demo())
+    allowed(
+      !!host && /^(127\.0\.0\.1|localhost|\[::1\])(:\d+)?$/.test(host) && !process.env.RAILWAY_ENVIRONMENT,
+    )
+  const origin = req.headers.get('origin')
+  if (origin) allowed(URL.canParse(origin) && new URL(origin).host === host)
+  const source = req.headers.get('sec-fetch-site')
+  allowed(!source || source === 'same-origin' || source === 'none')
+}
+function client(token?: string) {
+  const { SUPABASE_URL: url, SUPABASE_PUBLISHABLE_KEY: key } = process.env
+  ensure(!demo() && url && key, 'Supabase sin configurar.', 503)
+  return createClient(url, key, {
+    auth: { persistSession: false, autoRefreshToken: false, detectSessionInUrl: false },
+    ...(token ? { accessToken: async () => token } : {}),
+    global: {
+      fetch: (input, init) =>
+        fetch(input, { ...init, cache: 'no-store', signal: AbortSignal.timeout(20000) }),
+    },
+  })
+}
+export async function session(req: NextRequest, initial = false): Promise<Session> {
+  if (demo()) {
+    const [id, siteId, signature] = req.cookies.get(demoCookie)?.value.split('.') ?? []
+    if (id && siteId && signature === sign(id, siteId)) return { userId: id, siteId }
+    ensure(initial, 'Abre la obra para iniciar la sesión de ensayo.', 401)
+    return { userId: 'field' }
+  }
+  const token = req.cookies.get(sessionCookie)?.value
+  ensure(token, 'Ingresa con tu cuenta de obra.', 401)
+  const { data, error } = await client().auth.getUser(token)
+  if (error && (!error.status || error.status >= 500))
+    throw new Problem('No se pudo verificar la sesión con Supabase. Reintenta.', 503)
+  ensure(data.user && !error, 'Tu sesión venció. Vuelve a ingresar.', 401)
+  return { userId: data.user.id, siteId: req.cookies.get(siteCookie)?.value, storage: client(token) }
+}
+
+export async function withErrors(req: NextRequest, run: () => Promise<Response>) {
+  try {
+    validateRequest(req)
+    return await run()
+  } catch (e) {
+    let status = 503,
+      message = demo()
+        ? 'No se pudo completar la operación local. Vuelve a intentarlo.'
+        : 'No se pudo completar la operación en Supabase. Revisa la conexión y reintenta.'
+    if (e instanceof Problem) {
+      status = e.status
+      message = e.message
+    } else if (e instanceof AnalysisError) {
+      status = 502
+      message = e.message
+    } else if (e instanceof z.ZodError) {
+      status = 422
+      message = e.issues.some((issue) => issue.path[0] === 'file')
+        ? 'Adjunta un archivo PDF de hasta 16 MiB.'
+        : 'Revisa los datos enviados. Una RDI admite una sola problemática y hasta 5.000 caracteres por campo.'
+    } else if (e instanceof SyntaxError) {
+      status = 400
+      message = 'La solicitud no es válida.'
+    } else if (process.env.NODE_ENV === 'development')
+      console.error('Error interno RDIF', e instanceof Error ? e.name : 'desconocido')
+    return NextResponse.json({ error: message }, { status, headers: noStore })
+  }
+}
+
+async function readCommand(req: NextRequest) {
+  const type = req.headers.get('content-type') ?? ''
+  const isUpload = type.startsWith('multipart/form-data')
+  ensure(isUpload || type.startsWith('application/json'), 'Tipo de solicitud no admitido.', 415)
+  const maxBytes = isUpload ? 17 * 1024 * 1024 : 512 * 1024
+  ensure(Number(req.headers.get('content-length')) <= maxBytes, 'Solicitud demasiado grande.', 413)
+  const reader = req.body?.getReader()
+  ensure(reader, 'La solicitud está vacía.', 400)
+  const chunks: Uint8Array[] = []
+  let length = 0
+  while (true) {
+    const { done, value } = await reader.read()
+    if (done) break
+    length += value.byteLength
+    if (length > maxBytes) {
+      await reader.cancel().catch(() => undefined)
+      throw new Problem('Solicitud demasiado grande.', 413)
+    }
+    chunks.push(value)
+  }
+  const data = Buffer.concat(chunks, length)
+  if (!isUpload) return command.parse(JSON.parse(new TextDecoder().decode(data)))
+  const form = await new Response(data, { headers: { 'Content-Type': type } }).formData()
+  ensure(
+    form.get('action') === 'upload' && form.getAll('file').length === 1,
+    'Adjunta un solo archivo PDF.',
+    422,
+  )
+  return command.parse(Object.fromEntries(form))
+}
+
+export async function work(req: NextRequest) {
+  const action = req.method === 'POST' ? await readCommand(req) : undefined
+  const secure =
+    req.nextUrl.protocol === 'https:' ||
+    req.headers.get('x-forwarded-proto') === 'https' ||
+    !!process.env.RAILWAY_ENVIRONMENT
+  const settings = { httpOnly: true, path: '/api', sameSite: 'strict' as const, secure }
+  if (action?.action === 'logout') {
+    const token = req.cookies.get(sessionCookie)?.value
+    if (!demo() && token) {
+      const { SUPABASE_URL, SUPABASE_PUBLISHABLE_KEY } = process.env
+      await fetch(SUPABASE_URL + '/auth/v1/logout?scope=local', {
+        method: 'POST',
+        headers: { apikey: SUPABASE_PUBLISHABLE_KEY!, Authorization: 'Bearer ' + token },
+        signal: AbortSignal.timeout(5000),
+      }).catch(() => undefined)
+    }
+    const response = NextResponse.json({}, { headers: noStore })
+    for (const name of [sessionCookie, siteCookie, demoCookie])
+      response.cookies.set(name, '', { ...settings, maxAge: 0 })
+    return response
+  }
+
+  if (action?.action === 'login') {
+    allowed(!demo())
+    const { data, error } = await client().auth.signInWithPassword({
+      email: action.email,
+      password: action.password,
+    })
+    if (error && (!error.status || error.status >= 500))
+      throw new Problem('Supabase no está disponible. Vuelve a intentarlo.', 503)
+    ensure(
+      data.user && data.session && !error,
+      'No se pudo iniciar sesión. Revisa tu correo y contraseña.',
+      401,
+    )
+    const w = await scoped(
+      { userId: data.user.id, storage: client(data.session.access_token) },
+      false,
+      workspace,
+    )
+    const response = NextResponse.json(w, { headers: noStore })
+    response.cookies.set(sessionCookie, data.session.access_token, {
+      ...settings,
+      maxAge: data.session.expires_in,
+    })
+    response.cookies.set(siteCookie, w.site.id, settings)
+    return response
+  }
+
+  let actor = await session(req, !action)
+  if (action?.action === 'profile' || action?.action === 'site') {
+    ensure(
+      action.userId === actor.userId && action.siteId === actor.siteId,
+      'Cambió la sesión. Actualiza la página.',
+    )
+    if (action.action === 'profile') {
+      allowed(demo() && ['field', 'office', 'admin'].includes(action.id))
+      actor = { userId: action.id, siteId: action.id === 'field' ? 'robles' : actor.siteId }
+    } else actor.siteId = action.id
+  } else if (action?.action === 'analyze' && req.headers.get('accept') === 'application/x-ndjson') {
+    const encoder = new TextEncoder()
+    let active = true
+    const stream = new ReadableStream({
+      async start(controller) {
+        function send(record: unknown) {
+          if (active) controller.enqueue(encoder.encode(JSON.stringify(record) + '\n'))
+        }
+        const result = await withErrors(req, async () =>
+          NextResponse.json(await execute(actor, action, (activity) => send({ activity }))),
+        )
+        send(await result.json())
+        if (active) controller.close()
+      },
+      cancel() {
+        active = false
+      },
+    })
+    return new Response(stream, {
+      headers: { ...noStore, 'Content-Type': 'application/x-ndjson', 'X-Accel-Buffering': 'no' },
+    })
+  } else if (action) return NextResponse.json(await execute(actor, action), { headers: noStore })
+
+  const w = await scoped(actor, false, workspace)
+  const response = NextResponse.json(w, { headers: noStore })
+  if (demo())
+    response.cookies.set(demoCookie, [w.user.id, w.site.id, sign(w.user.id, w.site.id)].join('.'), settings)
+  else response.cookies.set(siteCookie, w.site.id, settings)
+  return response
+}

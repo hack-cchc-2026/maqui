@@ -1,0 +1,38 @@
+# Documentación y exportación en RDI Facil
+
+## Ensayo del vano
+
+En Edificio Los Robles, investiga el vano V-01 del baño del departamento 304, torre B, piso 3, entre los ejes B y C. Abre **Comparar láminas**. Contrasta el código, revisión, ubicación y las puntas de ambas flechas. La medida corresponde al ancho libre horizontal entre las caras interiores de obra gruesa.
+
+| Archivo ficticio | Página | Lectura en el gráfico | Recorte renderizado en el servidor |
+| --- | --- | --- | --- |
+| A-103, revisión 04 | 1 | 1.200 mm | [Arquitectura](pdf/a-103-04-recorte.png) |
+| E-203, revisión 02 | 1 | 1.000 mm | [Estructuras](pdf/e-203-02-recorte.png) |
+| A-107, revisión 01 | 2 | Medida ilegible. Se conserva para revisar el descarte. | [Copia de detalle](pdf/a-107-01-recorte.png) |
+| EETT, revisión 02 | 2 | Porcelanato gris para el piso del baño. Es otra problemática. | [Tabla de recintos](pdf/eett-02-recorte.png) |
+
+La revisión 03 de A-103 es histórica. El detalle D-108 mide el ancho exterior del marco, por lo que no acredita el ancho libre. REF-01 es una guía ficticia del ejercicio y S-402 muestra otra instalación.
+
+Para ensayar el cambio de revisión durante las firmas, usa oficina técnica o administración y carga [la revisión 05](../fixtures/A-103-05.pdf) como nueva revisión de A-103. Escribe **05** con el cero inicial. La medida en el dibujo pasa a 1.000 mm. La discrepancia desaparece al investigar de nuevo en una obra sin emisión anterior del vano. Cada emisión previa conserva sus citas y PDF originales. La prueba de huella exige el archivo original del ensayo, sin reimprimirlo ni convertirlo.
+
+## Controles del visor
+
+- Usa **Acercar**, **Alejar** o el porcentaje para volver al ancho disponible. **Ampliar zona** centra la región citada. **Ocultar marcas** y **Abrir PDF original** permiten comprobar la lámina sin resaltados.
+- La comparación mantiene dos vistas independientes. En pantallas angostas usa los botones superiores para alternar conservando página, ampliación y desplazamiento.
+- Para elegir otro sector, activa **Recortar zona** y arrastra sobre la página. Con teclado, después de activar la herramienta usa las flechas para mover la selección y Mayús junto con las flechas para cambiar el tamaño. Se puede ampliar el recorte localmente. En una investigación editable, **Usar recorte** solicita una nueva evaluación de ese caso.
+- El recorte es una selección humana. En el modo simulado se puede mostrar, pero las lecturas proceden de huellas de muestras conocidas. Con Luna, el agente puede inspeccionar la imagen de la región. No se infieren longitudes a partir de píxeles.
+- La numeración de página empieza en 1. Las regiones `[x, y, ancho, alto]` usan proporciones de la página visible desde la esquina superior izquierda, entre 0 y 1. El lado mínimo de una selección es 0,5 % del eje correspondiente. El servidor comprueba acceso, vigencia, página y límites antes de usarla.
+
+## Generación y límites
+
+El visor y su worker se preparan desde el mismo paquete `pdfjs-dist` al iniciar el desarrollo o compilar. Los mapas de caracteres, perfiles ICC, fuentes estándar y módulos WASM se sirven localmente. Los documentos privados pasan por `/api/file` con sesión y comprobación de obra. Ningún documento de una obra se publica como recurso estático.
+
+El servidor usa PDF.js y `@napi-rs/canvas` para renderizar un PNG de hasta 1.800 píxeles por lado. Un recorte se rasteriza directamente en la región elegida y no incluye texto extraído de otras zonas. Los planos del vano usan glifos convertidos en contornos vectoriales, sin capa textual. Los archivos admiten hasta 16 MiB y 100 páginas. Se rechazan archivos protegidos por contraseña o inválidos. La carga comprueba la primera página, por lo que una página posterior dañada aún puede fallar al abrirse. Los mapas de bits internos mayores de 25 megapíxeles exceden el límite del visor. Ante una duda de legibilidad, abre el original o pide una copia autorizada de menor tamaño.
+
+`pdf-lib` permite generar tanto los dibujos vectoriales como el PDF A4 final sin navegador en el servidor. `@pdf-lib/fontkit` incrusta los subconjuntos de Liberation Sans incluidos en PDF.js. Los caracteres ausentes en esa tipografía se identifican mediante su código Unicode entre corchetes. Las licencias de las fuentes se conservan en `pdfjs-dist/standard_fonts` y se copian junto con los archivos del visor.
+
+La vista previa identifica que aún no hay emisión. El PDF emitido conserva la versión final, las aprobaciones internas de la ronda vigente con la versión que cada persona firmó, fecha y hora de Santiago. El campo de observación distingue la declaración profesional y la sección de respaldos solo imprime las fuentes utilizadas. Las lecturas descartadas y las consultas sin aporte quedan en la ficha. La exportación no envía correo.
+
+## Comprobar los PDF
+
+Ejecuta `node --import tsx --test tests/pdf.test.ts` con las dependencias instaladas. Después de compilar, usa `npm run e2e:revision` para comprobar el cambio de plano y las aprobaciones en el navegador.

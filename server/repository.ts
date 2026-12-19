@@ -1,0 +1,157 @@
+import type { Content, Doc, Event, Issue, Rdi, Topic, Workspace } from '../lib/types'
+import { demo, hash, type Query, type Scope } from './db'
+import { activeSignatures, alerts, type Acknowledgement } from './workflow'
+
+type Aggregate = Pick<Rdi, 'id' | 'state' | 'version' | 'versions' | 'issueId'> & {
+  folio: string | null
+  issuedAt: Date | null
+  updatedAt: Date
+  timeline: { e: Event; ack?: Acknowledgement }[]
+}
+export async function documents({ q, site }: Scope) {
+  return q<Doc>(
+    `select id,code,rev,title,type,discipline,pages,current from rdif.revisions
+    where site_id=$1 order by code,current desc,rev desc`,
+    [site.id],
+  )
+}
+export function acceptedRevisions(timeline: Aggregate['timeline'], version: number) {
+  return Object.assign({}, ...timeline.filter((t) => t.e.version === version && t.ack).map((t) => t.ack))
+}
+
+export async function workspace(ctx: Scope): Promise<Workspace> {
+  const { q, site, sites, user, members } = ctx
+  const docs = await documents(ctx)
+  const rows = await q<{
+    id: string
+    authorId: string
+    topic: Topic
+    finding: Issue['finding']
+    closed: boolean
+  }>(
+    `
+    select id,author_id as "authorId",topic,finding,closed from rdif.issues i
+    where site_id=$1 and (author_id=$2 or exists(select from rdif.rdis r where r.site_id=i.site_id and r.issue_id=i.id))
+    order by created_at desc,ordinal`,
+    [site.id, user.id],
+  )
+  const issues = rows.map(({ topic, finding, ...r }) => ({ ...topic, ...r, ...(finding ? { finding } : {}) }))
+  const data = await q<Aggregate>(
+    `select id,issue_id as "issueId",state,version,folio,
+    updated_at as "updatedAt",issued_at as "issuedAt",
+    (select jsonb_agg(content order by v.version) from rdif.versions v where v.site_id=r.site_id and v.rdi_id=r.id) as versions,
+    (select jsonb_agg(jsonb_build_object('e',snapshot,'ack',acknowledged) order by ordinal)
+      from rdif.events e where e.site_id=r.site_id and e.rdi_id=r.id) as timeline
+    from rdif.rdis r where site_id=$1 order by updated_at desc`,
+    [site.id],
+  )
+  const rdis = data.map(({ timeline, updatedAt, issuedAt, folio, ...r }) => {
+    const events = timeline.map((t) => t.e)
+    const content = r.versions[r.version - 1]
+    const ack = acceptedRevisions(timeline, r.version)
+    return {
+      ...r,
+      content,
+      events,
+      author: events[0].by,
+      updatedAt: updatedAt.toISOString(),
+      signatures: activeSignatures(events, r.state),
+      ...(folio && issuedAt ? { folio, issuedAt: issuedAt.toISOString() } : {}),
+      alerts: r.state === 'issued' || r.state === 'closed' ? [] : alerts(content, docs, ack),
+    }
+  })
+  return {
+    user,
+    site,
+    sites,
+    members,
+    docs,
+    issues,
+    rdis,
+    mode: demo() ? 'demo' : 'supabase',
+    ai: process.env.RDIF_AI === 'openai' ? 'openai' : 'demo',
+    model: process.env.OPENAI_MODEL || 'gpt-6-luna',
+  }
+}
+
+export async function insertTopic(
+  q: Query,
+  site: string,
+  author: string,
+  request: string,
+  ordinal: number,
+  raw: string,
+  topic: Topic,
+): Promise<Issue> {
+  const id = crypto.randomUUID()
+  await q(
+    `insert into rdif.issues(site_id,id,author_id,request_id,ordinal,input_hash,topic)
+    values ($1,$2,$3,$4,$5,$6,$7::text::jsonb)`,
+    [site, id, author, request, ordinal, hash(raw), JSON.stringify(topic)],
+  )
+  return { ...topic, id, authorId: author }
+}
+
+async function insertVersion(q: Query, site: string, id: string, version: number, content: Content) {
+  await q('insert into rdif.versions(site_id,rdi_id,version,content) values ($1,$2,$3,$4::text::jsonb)', [
+    site,
+    id,
+    version,
+    JSON.stringify(content),
+  ])
+  for (const [i, s] of content.sources.entries()) {
+    await q(
+      `insert into rdif.citations(site_id,rdi_id,version,ordinal,revision_id,page)
+      values ($1,$2,$3,$4,$5,$6)`,
+      [site, id, version, i, s.docId, s.page],
+    )
+  }
+}
+
+/** Solo se agrega el delta. Las firmas y las instantáneas de versiones nunca se sobreescriben. */
+export async function persist(
+  q: Query,
+  site: string,
+  r: Rdi,
+  previous?: Rdi,
+  ack?: Acknowledgement,
+  pdfId?: string,
+) {
+  const keys = [
+    site,
+    r.id,
+    r.state,
+    r.version,
+    r.updatedAt,
+    r.folio ?? null,
+    r.issuedAt ?? null,
+    pdfId ?? null,
+  ]
+  if (!previous)
+    await q(
+      `insert into rdif.rdis(site_id,id,state,version,updated_at,folio,issued_at,pdf_id,issue_id)
+    values ($1,$2,$3,$4,$5,$6,$7,$8,$9)`,
+      [...keys, r.issueId],
+    )
+  else
+    await q(
+      `update rdif.rdis set state=$3,version=$4,updated_at=$5,folio=$6,issued_at=$7,pdf_id=$8
+    where site_id=$1 and id=$2`,
+      keys,
+    )
+  if (!previous || r.version !== previous.version) await insertVersion(q, site, r.id, r.version, r.content)
+  for (const [i, e] of r.events.entries()) {
+    if (previous && i < previous.events.length) continue
+    await q(
+      `insert into rdif.events(site_id,rdi_id,ordinal,version,member_id,snapshot,acknowledged)
+      values ($1,$2,$3,$4,$5,$6::text::jsonb,$7::text::jsonb)`,
+      [site, r.id, i, e.version, e.by.id, JSON.stringify(e), ack ? JSON.stringify(ack) : null],
+    )
+  }
+  if (r.state === 'issued' || r.state === 'closed') {
+    await q('update rdif.issues set closed=true,research_id=null where site_id=$1 and id=$2', [
+      site,
+      r.issueId,
+    ])
+  }
+}

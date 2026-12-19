@@ -1,0 +1,297 @@
+import { isDeepStrictEqual } from 'node:util'
+import type { Issue, Workspace, Rdi, Crop } from '../lib/types'
+import { allowed, ensure, Problem, type Command } from './input'
+import { addDocument, hash, readFileBytes, scoped, storeFile, type Scope, type Session } from './db'
+import { workspace, persist, insertTopic, documents } from './repository'
+import { advance, alerts, draft, responsible } from './workflow'
+import { analyze, split } from './analysis'
+import { conflicts, place, kind, openingCode } from './topics'
+import { inspectPdf, renderRdi } from './pdf'
+
+export type ResponseData = Workspace & { focus?: string; ids?: string[] }
+const oneCase = 'Delimita una sola problemática por RDI antes de continuar.'
+function openIssue(w: Workspace, id: string) {
+  const issue = w.issues.find((i) => i.id === id)
+  ensure(issue, 'Esta problemática no está disponible.', 404)
+  ensure(!issue.closed, 'La investigación ya se cerró.')
+  const r = w.rdis.find((r) => r.issueId === id)
+  allowed(r ? responsible(r, w.user) : issue.authorId === w.user.id)
+  return issue
+}
+function record(w: Workspace, id: string) {
+  const r = w.rdis.find((r) => r.id === id)
+  ensure(r, 'La RDI no está disponible en esta obra.', 404)
+  return r
+}
+
+async function separate(ctx: Scope, text: string, requestId: string) {
+  const { q, site, user } = ctx
+  const existing = await q<{ id: string; input_hash: string }>(
+    `select id,input_hash from rdif.issues
+    where site_id=$1 and author_id=$2 and request_id=$3 order by ordinal`,
+    [site.id, user.id, requestId],
+  )
+  if (existing.length) {
+    ensure(existing[0].input_hash === hash(text), 'Esta solicitud corresponde a otra observación.')
+    return existing.map((i) => i.id)
+  }
+  const topics = split(text)
+  ensure(
+    topics.length && topics.length <= 20,
+    'Ingresa entre una y veinte observaciones por investigación.',
+    422,
+  )
+  const ids: string[] = []
+  for (const [i, topic] of topics.entries()) {
+    ids.push((await insertTopic(q, site.id, user.id, requestId, i, text, topic)).id)
+  }
+  return ids
+}
+
+/** La inferencia no retiene una conexión SQL ni bloquea al autor mientras edita. */
+async function research(session: Session, id: string, crop?: Crop, report?: (line: string) => void) {
+  const token = crypto.randomUUID()
+  const input = await scoped(session, true, async (ctx) => {
+    const w = await workspace(ctx)
+    const issue = openIssue(w, id)
+    const docs = w.docs.filter((d) => d.current)
+    if (crop)
+      ensure(
+        docs.some((d) => d.id === crop.docId && d.pages >= crop.page),
+        'El recorte no pertenece a una lámina vigente.',
+        422,
+      )
+    await ctx.q('update rdif.issues set research_id=$3 where site_id=$1 and id=$2', [w.site.id, id, token])
+    return { issue, docs, issued: w.rdis.filter((r) => r.state === 'issued'), crop }
+  })
+  report?.('Obra y permisos verificados · ' + input.docs.length + ' revisiones vigentes')
+  const finding = await analyze({
+    report,
+    ...input,
+    read: async (docId) => {
+      allowed(input.docs.some((d) => d.id === docId))
+      return scoped(session, false, (ctx) => readFileBytes(ctx, docId))
+    },
+  })
+  await scoped(session, true, async (ctx) => {
+    const w = await workspace(ctx)
+    openIssue(w, id)
+    for (const s of finding.sources) {
+      ensure(
+        input.docs.some(
+          (d) =>
+            d.id === s.docId &&
+            d.code === s.code &&
+            d.rev === s.rev &&
+            s.page >= 1 &&
+            Number.isInteger(s.page) &&
+            d.pages >= s.page,
+        ),
+        'Referencia no comprobable. Reintenta la investigación.',
+        422,
+      )
+      ensure(
+        w.docs.some((d) => d.id === s.docId && d.current),
+        'Cambió un plano durante la investigación. Vuelve a investigar.',
+      )
+    }
+    if (finding.match)
+      ensure(
+        input.issued.some((r) => r.id === finding.match!.id && r.folio === finding.match!.folio),
+        'Coincidencia no comprobable.',
+        422,
+      )
+    const saved = await ctx.q(
+      `update rdif.issues set finding=$4::text::jsonb,research_id=null
+      where site_id=$1 and id=$2 and research_id=$3 and not closed returning id`,
+      [w.site.id, id, token, JSON.stringify(finding)],
+    )
+    ensure(saved.length, 'La observación cambió. Se ignoró el resultado anterior.')
+  })
+}
+
+function checkEdit(content: Rdi['content'], issue: Issue, previous: Rdi) {
+  ensure(
+    [content.text, content.question, content.subject].every((text) => split(text).length <= 1),
+    oneCase,
+    422,
+  )
+  const identified = [content.text, content.question]
+  const types = new Set(identified.map(kind).filter(Boolean))
+  const codes = new Set(identified.map(openingCode).filter(Boolean))
+  ensure(types.size <= 1 && codes.size <= 1, oneCase, 422)
+  ensure(!conflicts(place(content.text), place(content.question)), oneCase, 422)
+  if (content.sources.length) {
+    const subject = kind(issue.text)
+    const code = openingCode(issue.text)
+    ensure(
+      (!subject || !types.size || types.has(subject)) && (!code || !codes.size || codes.has(code)),
+      'Los respaldos corresponden a otro elemento. Vuelve a investigar.',
+      422,
+    )
+    const original = place(issue.location + ' ' + issue.text)
+    ensure(
+      !conflicts(original, place(content.location)) &&
+        !conflicts(original, place(content.text)) &&
+        !conflicts(original, place(content.question)),
+      'La ubicación cambió. Actualiza el contexto y vuelve a investigar antes de usar estos respaldos.',
+      422,
+    )
+    if (conflicts(place(previous.content.location), original)) {
+      ensure(
+        content.sources.every((s) => issue.finding?.sources.some((f) => isDeepStrictEqual(s, f))),
+        'Revisa los respaldos de la nueva ubicación.',
+        422,
+      )
+    }
+  }
+}
+
+type Transition = ReturnType<typeof advance>
+async function transition(ctx: Scope, w: Workspace, input: Extract<Command, { version: number }>) {
+  const r = record(w, input.id)
+  const issue = w.issues.find((i) => i.id === r.issueId)!
+  const { q, site, user } = ctx
+  if (input.action === 'save') checkEdit(input.content, issue, r)
+  let folio: string | undefined
+  if (input.action === 'issue') {
+    const [number] = await q<{ next_folio: number }>('select next_folio from rdif.sites where id=$1', [
+      site.id,
+    ])
+    folio = 'RDI-' + String(number.next_folio).padStart(3, '0')
+  }
+  const change: Transition = advance(r, user, input, issue, folio)
+  if (!change) return
+  if (input.action === 'sign' || input.action === 'issue') checkEdit(r.content, issue, r)
+  const { next, ack } = change
+  let pdfId: string | undefined
+  if (next.state === 'issued') {
+    try {
+      const bytes = await renderRdi(next, site)
+      ensure(
+        bytes.length > 100 && Buffer.from(bytes.subarray(0, 5)).toString() === '%PDF-',
+        'El PDF generado no es válido.',
+        503,
+      )
+      pdfId = crypto.randomUUID()
+      await storeFile(ctx, pdfId, bytes, 'emissions')
+      await readFileBytes(ctx, pdfId)
+      await q('update rdif.sites set next_folio=next_folio+1 where id=$1', [site.id])
+    } catch (e) {
+      if (e instanceof Problem) throw e
+      throw new Problem('No se pudo generar el PDF. La RDI sigue aprobada. Reintenta.', 503)
+    }
+  }
+  if (input.action === 'sign' || input.action === 'issue') {
+    // Lectura fresca, bajo el mismo bloqueo que publica nuevas revisiones.
+    const latest = await documents(ctx)
+    const original = alerts(r.content, w.docs)
+    ensure(
+      isDeepStrictEqual(alerts(r.content, latest), original),
+      'Cambió una fuente. Vuelve a comparar las revisiones.',
+    )
+  }
+  await persist(q, site.id, next, r, ack, pdfId)
+}
+
+export async function execute(
+  session: Session,
+  input: Command,
+  report?: (line: string) => void,
+): Promise<ResponseData> {
+  ensure(
+    'userId' in input && session.userId === input.userId && session.siteId === input.siteId,
+    'Cambió tu sesión o la obra. Actualiza la página antes de continuar.',
+    409,
+  )
+  if (input.action === 'analyze') {
+    await research(session, input.id, input.crop, report)
+    return scoped(session, false, workspace)
+  }
+  return scoped(session, true, async (ctx) => {
+    const { q, site, user } = ctx
+    const extra: { ids?: string[]; focus?: string } = {}
+    switch (input.action) {
+      case 'split':
+        extra.ids = await separate(ctx, input.text, input.requestId)
+        break
+      case 'upload': {
+        allowed(user.role === 'admin' || user.role === 'office')
+        const { code, rev, title, type, discipline, file } = input
+        const bytes = new Uint8Array(await file.arrayBuffer())
+        ensure(Buffer.from(bytes.subarray(0, 5)).toString() === '%PDF-', 'El archivo debe ser un PDF.', 422)
+        const info = await inspectPdf(bytes, 1).catch(() => {
+          throw new Problem(
+            'No se pudo leer el PDF. Revisa que no tenga contraseña y tenga hasta 100 páginas.',
+            422,
+          )
+        })
+        await addDocument(
+          ctx,
+          { id: crypto.randomUUID(), code, rev, title, type, discipline, pages: info.pages, current: true },
+          bytes,
+        )
+        break
+      }
+      case 'create':
+      case 'context':
+      case 'dismiss': {
+        const w = await workspace(ctx)
+        const issue = openIssue(w, input.id)
+        const current = w.rdis.find((r) => r.issueId === input.id)
+        if (input.action === 'create') {
+          if (current) extra.focus = current.id
+          else {
+            ensure(split(issue.text).length === 1, oneCase, 422)
+            const r = draft(issue, user)
+            await persist(q, site.id, r)
+            extra.focus = r.id
+          }
+        } else if (input.action === 'dismiss') {
+          ensure(!current, 'Confirma el cierre desde el borrador.')
+          await q('update rdif.issues set closed=true,research_id=null where site_id=$1 and id=$2', [
+            site.id,
+            input.id,
+          ])
+        } else {
+          ensure('text' in input, 'Acción no válida.', 400)
+          const topics = split(input.text)
+          ensure(topics.length === 1, oneCase, 422)
+          await q(
+            `update rdif.issues set topic=$3::text::jsonb,finding=null,research_id=null
+            where site_id=$1 and id=$2`,
+            [site.id, input.id, JSON.stringify({ ...topics[0], context: input.text })],
+          )
+        }
+        break
+      }
+      default:
+        ensure('version' in input, 'Acción no válida.', 400)
+        await transition(ctx, await workspace(ctx), input)
+    }
+    return { ...(await workspace(ctx)), ...extra }
+  })
+}
+
+export async function download(session: Session, kind: 'doc' | 'rdi' | 'preview', id: string) {
+  return scoped(session, false, async (ctx) => {
+    const { q, site } = ctx
+    if (kind === 'doc') {
+      const [d] = await q<{ code: string; rev: string }>(
+        'select code,rev from rdif.revisions where site_id=$1 and id=$2',
+        [site.id, id],
+      )
+      ensure(d, 'No se encontró esta revisión.', 404)
+      return { name: d.code + '-' + d.rev, bytes: await readFileBytes(ctx, id) }
+    }
+    const r = record(await workspace(ctx), id)
+    if (kind === 'preview' && r.state !== 'issued')
+      return { name: 'Vista-previa', bytes: await renderRdi(r, site) }
+    const [f] = await q<{ pdf_id: string }>(
+      "select pdf_id from rdif.rdis where site_id=$1 and id=$2 and state='issued'",
+      [site.id, id],
+    )
+    ensure(f, 'Este documento aún no se emite.', 404)
+    return { name: r.folio!, bytes: await readFileBytes(ctx, f.pdf_id) }
+  })
+}

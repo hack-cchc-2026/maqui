@@ -1,0 +1,87 @@
+export type Role = 'field' | 'office' | 'admin'
+export const roles = {
+  field: 'Jefe de terreno',
+  office: 'Jefe de oficina técnica',
+  admin: 'Administrador de obra',
+}
+export type Member = { id: string; name: string; role: Role }
+export type Site = { id: string; name: string }
+export type Doc = {
+  id: string
+  code: string
+  rev: string
+  title: string
+  type: string
+  discipline: string
+  pages: number
+  current: boolean
+}
+export type Rect = [number, number, number, number] // x,y,width,height normalizados, desde arriba
+export type Crop = { docId: string; page: number; rect: Rect }
+export type Source = {
+  docId: string
+  code: string
+  rev: string
+  page: number
+  rect?: Rect
+  kind: 'used' | 'consulted' | 'discarded'
+  note: string
+  value?: string
+  criterion?: string
+}
+export type Topic = { text: string; element: string; location: string; disciplines: string; subject: string }
+export type Finding = {
+  outcome: 'clear' | 'missing' | 'similar' | 'new'
+  summary: string
+  question: string
+  pending: string
+  sources: Source[]
+  match?: { id: string; folio: string; description: string }
+  actions: string[]
+}
+export type Issue = Topic & {
+  id: string
+  authorId: string
+  finding?: Finding
+  closed?: boolean
+  context?: string
+}
+export type Content = Topic & { background: string; question: string; pending: string; sources: Source[] }
+export type State = 'draft' | 'office' | 'admin' | 'returned' | 'approved' | 'issued' | 'closed'
+export type Event = { by: Member; at: string; version: number; action: string; reason?: string }
+export type Rdi = {
+  id: string
+  issueId: string
+  author: Member
+  state: State
+  version: number
+  content: Content
+  versions: Content[]
+  signatures: Event[]
+  events: Event[]
+  folio?: string
+  issuedAt?: string
+  updatedAt: string
+  alerts: { cited: Doc; current: Doc }[]
+}
+export type Workspace = {
+  user: Member
+  site: Site
+  sites: Site[]
+  members: Member[]
+  mode: 'demo' | 'supabase'
+  ai: 'demo' | 'openai'
+  model: string
+  docs: Doc[]
+  issues: Issue[]
+  rdis: Rdi[]
+}
+export type Sample = { doc: Doc; bytes: Uint8Array }
+export type Investigation = {
+  report?: (activity: string) => void
+  issue: Issue
+  docs: Doc[]
+  issued: Rdi[]
+  read: (id: string) => Promise<Uint8Array>
+  crop?: Crop
+}

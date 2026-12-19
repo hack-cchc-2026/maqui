@@ -1,0 +1,185 @@
+import { harness, controls } from './harness.mjs'
+import { writeFileSync } from 'node:fs'
+import { execFileSync } from 'node:child_process'
+import assert from 'node:assert/strict'
+
+const profile = process.argv[2]
+const offline = profile === 'offline'
+const cloud = profile === 'cloud'
+const kit = await harness(profile)
+const path = (key) => kit.out + '/' + key + '.png'
+const elapsed = {}
+let p
+let ui
+async function capture(key, fullPage = true) {
+  await p.evaluate(() => document.fonts.ready)
+  await p.screenshot({ path: path(key), fullPage })
+  assert(
+    await p.evaluate(() => document.documentElement.scrollWidth <= innerWidth),
+    'Hay desbordamiento horizontal',
+  )
+}
+async function enter(role) {
+  p = await kit.page()
+  ui = controls(p)
+  if (cloud) {
+    await ui.field('Correo').fill(process.env['RDIF_E2E_' + role + '_EMAIL'])
+    await ui.field('Contraseña').fill(process.env['RDIF_E2E_' + role + '_PASSWORD'])
+    await ui.click('Iniciar sesión')
+  }
+  await p.locator('header').waitFor()
+}
+async function handoff(role) {
+  if (!cloud) return ui.profile(role === 'ADMIN' ? 'Valentina Rojas' : 'Diego Muñoz')
+  await enter(role)
+  await ui.click(/^Mis tareas/)
+  await p.locator('.listrow').filter({ hasText: 'Coordinación de vano V-01' }).first().click()
+}
+async function waitAnalysis() {
+  const answer = p.locator('.findings .highlight,.findings [role=alert]').first()
+  await answer.waitFor({ timeout: 145000 })
+  assert.equal(await p.locator('.findings [role=alert]').count(), 0, await answer.innerText())
+}
+async function canvas() {
+  await p.locator('dialog canvas').first().waitFor()
+  await p.waitForFunction(() =>
+    [...document.querySelectorAll('dialog canvas')].every(
+      (el) => el.width > 800 && el.getContext('2d').getImageData(42, 42, 1, 1).data[3] === 255,
+    ),
+  )
+}
+async function main() {
+  await kit.launch()
+  await enter('FIELD')
+  await ui.see(offline ? 'IA simulada' : 'Luna')
+  await capture('01-inicio', false)
+  await ui.click(/^Ancho del vano V-01/)
+  const at = Date.now()
+  await ui.click('Crear borrador ahora')
+  const subject = ui.field('Asunto')
+  await subject.waitFor()
+  elapsed.editorMs = Date.now() - at
+  await subject.fill('Coordinación de vano V-01')
+  await waitAnalysis()
+  elapsed.analysisMs = Date.now() - at
+  console.log('Editor y resultado', elapsed)
+  assert.equal(await subject.inputValue(), 'Coordinación de vano V-01')
+  await ui.see(/200 mm/)
+  await capture('02-borrador')
+  await ui.click('Comparar láminas')
+  await canvas()
+  assert.equal(await p.locator('dialog canvas').count(), 2)
+  await capture('03-planos', false)
+  await ui.click('Acercar')
+  await ui.click('Ajustar al ancho')
+  await ui.click('Cerrar')
+  await p.locator('.source.discarded').filter({ hasText: 'A-107' }).first().click()
+  await canvas()
+  await capture('04-descarte', false)
+  await ui.click('Cerrar')
+  await ui.click('Revisar propuesta')
+  await ui.click('Aceptar propuesta')
+  await p.locator('dialog').waitFor({ state: 'hidden' })
+  elapsed.acceptedMs = Date.now() - at
+  assert.equal(await subject.inputValue(), 'Coordinación de vano V-01')
+  await ui.sign()
+  await handoff('OFFICE')
+  await ui.sign()
+  await handoff('ADMIN')
+  await ui.click('Editar')
+  await ui.field('Asunto').fill('Definición del ancho libre del vano V-01')
+  await ui.click('Guardar cambios')
+  await p.getByText('Versión guardada', { exact: false }).waitFor()
+  await ui.click('Versiones')
+  await p.locator('dialog del').filter({ hasText: 'Coordinación' }).first().waitFor()
+  await capture('05-versiones', false)
+  await ui.click('Cerrar')
+  await ui.sign()
+  await capture('06-firmas')
+  await ui.finish()
+  const folio = await p.locator('h1').innerText()
+  if (!cloud) assert.equal(folio, 'RDI-015')
+  elapsed.issuedMs = Date.now() - at
+  const link = await p.getByRole('link', { name: 'Descargar PDF' }).getAttribute('href')
+  const pdf = await p.request.get(kit.url + link)
+  assert.equal(pdf.status(), 200)
+  const bytes = await pdf.body()
+  assert.deepEqual(bytes, await (await p.request.get(kit.url + link)).body())
+  const file = kit.out + '/emision.pdf'
+  writeFileSync(file, bytes)
+  const text = execFileSync('pdftotext', [file, '-'], { encoding: 'utf8' })
+  for (const token of [folio, 'Definición', 'A-103', 'E-203', '200 mm', 'Camila', 'Diego', 'Valentina'])
+    assert(text.includes(token), 'Falta ' + token)
+  const proof = await p.request.get(kit.url + '/api/work').then((r) => r.json())
+  const issued = proof.rdis.find((d) => d.folio === folio)
+  assert.deepEqual(
+    issued.signatures.map((s) => s.version),
+    [2, 2, 3],
+  )
+  assert(!issued.content.sources.some((s) => s.code === 'A-107'))
+  await p.context().close()
+  if (!cloud) {
+    await kit.stop()
+    await kit.launch()
+  }
+  await enter('FIELD')
+  await ui
+    .field('Observación de terreno')
+    .fill('¿Se emitió alguna consulta sobre la luz libre de V-01 en el baño del departamento 304?')
+  await ui.click('Investigar antecedentes')
+  await waitAnalysis()
+  await p.locator('.findings').getByText('RDI similar existente').waitFor()
+  await p.locator('.findings .source').filter({ hasText: folio }).first().waitFor()
+  await capture('07-memoria')
+  console.log('Recuperada tras emisión', folio, elapsed)
+  writeFileSync(kit.out + '/tiempos.json', JSON.stringify(elapsed, null, 2))
+  if (!offline) return
+  p = await kit.page(true)
+  ui = controls(p)
+  await ui.field('Observación de terreno').waitFor()
+  await capture('08-telefono', false)
+  await ui.click(/^Tres observaciones/)
+  await ui.click('Investigar antecedentes')
+  await waitAnalysis()
+  assert.equal(await p.locator('section.issue').count(), 3)
+  await ui.click('Aceptar aclaración')
+  await ui.click('Confirmar cierre')
+  await p.locator('dialog').waitFor({ state: 'hidden' })
+  await ui.click('Reconocer coincidencia')
+  await ui.click('Confirmar cierre')
+  await p.locator('dialog').waitFor({ state: 'hidden' })
+  assert.equal(await p.getByText('Cerrada sin emisión').count(), 2)
+  await capture('09-tres-casos')
+  await ui.click('Nueva investigación')
+  await ui.click(/^Ancho del vano V-01/)
+  await ui.click('Crear borrador ahora')
+  await ui.field('Asunto').fill('Prueba móvil')
+  await ui.click('Evidencias')
+  await waitAnalysis()
+  await ui.click('Borrador')
+  assert.equal(await ui.field('Asunto').inputValue(), 'Prueba móvil')
+  await capture('10-editor-movil')
+  await ui.profile('Diego Muñoz')
+  assert.equal(await ui.field('Asunto').inputValue(), 'Prueba móvil')
+  await ui.click('Documentación')
+  await p.locator('.listrow').filter({ hasText: 'A-103' }).getByText('Nueva revisión').click()
+  await p.locator('input[name=rev]').fill('05')
+  await p.locator('input[type=file]').setInputFiles('fixtures/A-103-05.pdf')
+  await ui.click('Guardar revisión')
+  await p.locator('dialog').waitFor({ state: 'hidden' })
+  await p.locator('.listrow').filter({ hasText: 'A-103' }).filter({ hasText: 'Rev. 05' }).waitFor()
+  await capture('11-revision')
+  console.log('Móvil, cierre, guardado y carga verificados')
+}
+try {
+  await main()
+} catch (e) {
+  if (p && !p.isClosed() && !cloud) {
+    await p.screenshot({ path: path('fallo'), fullPage: true })
+    console.log('Aviso', await p.locator('[role="alert"]').allTextContents())
+  }
+  if (cloud) throw Error('Fallo del recorrido de nube. Revisar proyecto de ensayo y cuentas.')
+  throw e
+} finally {
+  await kit.close()
+}

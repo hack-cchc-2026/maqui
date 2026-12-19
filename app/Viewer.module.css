@@ -1,0 +1,244 @@
+.viewer {
+  --v-ink: #112e43;
+  --v-muted: #536d7d;
+  --v-teal: #007368;
+  --v-line: #d5dfe5;
+  container-type: inline-size;
+  background: #e4eaef;
+  color: var(--v-ink);
+  font-size: 13px;
+  height: 100%;
+  min-height: 0;
+  width: 100%;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  border: 1px solid var(--v-line);
+  border-radius: 10px;
+}
+.pages {
+  flex: 1;
+  min-height: 0;
+  display: grid;
+  grid-auto-flow: column;
+  grid-auto-columns: minmax(0, 1fr);
+  grid-template-rows: minmax(0, 1fr);
+}
+.pane {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+  background: #e6ecf1;
+  overflow: hidden;
+}
+.pane + .pane {
+  border-left: 1px solid #b2c2ce;
+}
+.title,
+.tools,
+.instructions,
+.pager,
+.tabs {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  flex-wrap: wrap;
+}
+.title,
+.tools {
+  background: #fff;
+}
+.title {
+  justify-content: space-between;
+  padding: 11px 14px 7px;
+  min-height: 42px;
+  gap: 6px;
+}
+.title strong {
+  font-size: 14px;
+  overflow-wrap: anywhere;
+}
+.pager {
+  color: var(--v-muted);
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+  gap: 4px;
+}
+.criterion {
+  font-size: 12px;
+  background: white;
+  color: var(--v-muted);
+  padding: 0 14px 9px;
+  line-height: 1.45;
+  overflow: auto;
+  max-height: 100px;
+  overflow-wrap: anywhere;
+}
+.tools {
+  border-block: 1px solid var(--v-line);
+  padding: 6px 10px;
+  gap: 2px;
+}
+.viewer button,
+.tools a,
+.error a {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  cursor: pointer;
+  padding: 0 7px;
+  color: var(--v-ink);
+  background: transparent;
+  min-width: 32px;
+  min-height: 32px;
+  font-size: 12px;
+  font-weight: 600;
+  line-height: 1.3;
+  border: none;
+  border-radius: 6px;
+  box-shadow: none;
+  transition: background 0.15s;
+}
+.viewer svg {
+  width: 17px;
+  height: 17px;
+  stroke-width: 1.8;
+}
+.viewer button:disabled {
+  opacity: 0.38;
+  cursor: default;
+}
+.viewer button:not(:disabled):hover,
+.viewer a:hover,
+.viewer button[aria-pressed='true'] {
+  background: #ddf3ee;
+  color: #00685e;
+}
+.viewer :is(button, a, div):focus-visible {
+  outline: 2px solid var(--v-teal);
+  outline-offset: -2px;
+}
+.viewer .zoom {
+  min-width: 48px;
+  font-variant-numeric: tabular-nums;
+}
+.space {
+  flex: 1;
+}
+.scroller {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  overscroll-behavior: contain;
+  scrollbar-width: thin;
+  scrollbar-color: #92a6b4 transparent;
+  padding: 14px;
+}
+.surface {
+  position: relative;
+  box-shadow: 0 1px 5px #112e4326;
+  margin-inline: auto;
+  user-select: none;
+}
+.surface canvas {
+  width: 100%;
+  height: auto;
+  display: block;
+  pointer-events: none;
+}
+.evidence,
+.selection {
+  pointer-events: none;
+  position: absolute;
+  box-sizing: border-box;
+  border-radius: 3px;
+}
+.evidence {
+  background: #ffbf231f;
+  outline: 2px solid #ca7300;
+}
+.selection {
+  background: #02776f21;
+  outline: 2px dashed var(--v-teal);
+}
+.instructions {
+  height: 66px;
+  overflow: auto;
+  padding: 6px 10px;
+  background: #edf8f6;
+  color: #125d55;
+  font-size: 12px;
+  line-height: 1.4;
+  justify-content: space-between;
+}
+.instructions div {
+  display: flex;
+  gap: 5px;
+}
+.viewer button.use {
+  background: var(--v-teal);
+  color: white;
+  padding: 0 12px;
+}
+.note,
+.error {
+  text-align: center;
+  padding: 32px 16px;
+  font-size: 13px;
+  line-height: 1.5;
+  color: var(--v-muted);
+  margin: auto;
+}
+.error {
+  background: white;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+  border-radius: 10px;
+  max-width: min(90%, 360px);
+}
+.error span {
+  color: #9e3e28;
+}
+.tabs {
+  display: none;
+}
+@container (max-width:660px) {
+  .tabs {
+    display: flex;
+    padding: 7px;
+    background: #f3f7f9;
+    border-bottom: 1px solid var(--v-line);
+  }
+  .tabs button {
+    flex: 1;
+    overflow-wrap: anywhere;
+  }
+  .pages {
+    grid-auto-flow: row;
+  }
+  .pane {
+    grid-area: 1/1;
+  }
+  .pane + .pane {
+    border: 0;
+  }
+  .pane[data-hidden='true'] {
+    visibility: hidden;
+    pointer-events: none;
+  }
+  .viewer button,
+  .tools a {
+    min-height: 37px;
+    min-width: 34px;
+  }
+  .scroller {
+    padding: 9px;
+  }
+  .title {
+    padding-block: 6px;
+  }
+}
