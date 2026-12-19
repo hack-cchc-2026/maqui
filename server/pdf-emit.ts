@@ -1,3 +1,5 @@
+import { framedSource } from '../lib/evidence'
+import { precedenceNote } from '../lib/precedence'
 import { displayRevision } from '../lib/revision'
 import { rdiDescription } from '../lib/rdi-description'
 import { dateOnly, followEvent, impacts, priorities, outcomes } from '../lib/rdi-form'
@@ -94,8 +96,9 @@ export async function renderRdi(
   const form = c.form ?? {}
   const tracking = followEvent(rdi)
   const follow = tracking?.follow
-  const sources = c.sources.filter((s) => s.kind === 'used')
-  const details = sources.filter((s) => s.attached)
+  const note = precedenceNote(c.sources)
+  const sources = c.sources.filter((s) => s.kind === 'used' && !s.precedence)
+  const details = sources.map(framedSource).filter((s) => s.attached)
   const extras: { heading: string; value: string }[] = []
   const lineColor = rgb(0.37, 0.46, 0.51)
   let page: PDFPage = pdf.addPage([595, 842])
@@ -301,7 +304,7 @@ export async function renderRdi(
     refs.set(key, readings)
   }
   const rows = Math.min(4, refs.size)
-  const rowHeight = Math.min(56, Math.floor(118 / Math.max(1, rows)))
+  const rowHeight = Math.min(56, Math.floor((note ? 73 : 118) / Math.max(1, rows)))
   for (const [i, [key, readings]] of [...refs].entries()) {
     const text = [...readings].join('\n')
     if (i >= rows) {
@@ -310,8 +313,27 @@ export async function renderRdi(
     }
     const top = 315 + i * rowHeight
     if (i) rule(rx, top, rw)
+    if (note && rowHeight < 26) {
+      block(
+        'Referencia',
+        [key, text].filter(Boolean).join(' · '),
+        rx,
+        top + 1,
+        rw,
+        rowHeight - 2,
+        8,
+        bold,
+        teal,
+      )
+      continue
+    }
     block('Referencia', key, rx, top + 1, rw, 12, 8.6, bold, teal)
     block(key, text, rx, top + 13, rw, rowHeight - 14, 8.4)
+  }
+  if (note) {
+    rule(rx, 389, rw)
+    draw('NOTA DE PRELACIÓN DOCUMENTAL', rx, 399, 8, bold, rgb(0.46, 0.24, 0.04))
+    block('Nota de prelación documental', note.guidance + '\n' + note.references, rx, 401, rw, 33, 8)
   }
   box(24, 436, 547, 21)
   label('A.5   ADJUNTOS', 30, 449)

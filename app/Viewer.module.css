@@ -3,7 +3,7 @@
   --v-muted: #536d7d;
   --v-teal: #007368;
   --v-line: #d5dfe5;
-  container-type: inline-size;
+  container-type: size;
   background: #e4eaef;
   color: var(--v-ink);
   font-size: 13px;
@@ -88,6 +88,7 @@
   justify-content: center;
   gap: 6px;
   cursor: pointer;
+  touch-action: manipulation;
   padding: 0 7px;
   color: var(--v-ink);
   background: transparent;
@@ -140,6 +141,8 @@
   position: relative;
   box-shadow: 0 1px 5px #112e4326;
   margin-inline: auto;
+  -webkit-touch-callout: none;
+  -webkit-user-select: none;
   user-select: none;
 }
 .surface canvas {
@@ -164,23 +167,43 @@
   outline: 2px dashed var(--v-teal);
 }
 .instructions {
-  height: 66px;
-  overflow: auto;
-  padding: 6px 10px;
+  min-height: 58px;
+  flex: none;
+  padding: 6px 10px max(6px, env(safe-area-inset-bottom, 0px));
   background: #edf8f6;
   color: #125d55;
   font-size: 12px;
   line-height: 1.4;
   justify-content: space-between;
 }
-.instructions div {
-  display: flex;
-  gap: 5px;
+.viewer .instructions button {
+  min-height: 44px;
+  font-size: 14px;
+  padding-inline: 14px;
 }
-.viewer button.use {
+.viewer .instructions button.use {
   background: var(--v-teal);
   color: white;
-  padding: 0 12px;
+  flex: 1;
+}
+.viewer .instructions button.use:not(:disabled):hover {
+  background: #00594f;
+  color: white;
+}
+.viewer .instructions button.use:focus-visible {
+  outline-color: white;
+  outline-offset: -4px;
+}
+.corner {
+  position: absolute;
+  pointer-events: none;
+  width: 14px;
+  height: 14px;
+  translate: -50% -50%;
+  background: var(--v-teal);
+  border: 2px solid white;
+  border-radius: 50%;
+  box-shadow: 0 0 0 1px var(--v-teal);
 }
 .note,
 .error {
@@ -206,10 +229,11 @@
 .tabs {
   display: none;
 }
-@container (max-width:660px) {
+
+.viewer[data-split='false'] {
   .tabs {
     display: flex;
-    padding: 7px;
+    padding: 4px;
     background: #f3f7f9;
     border-bottom: 1px solid var(--v-line);
   }
@@ -222,27 +246,103 @@
   }
   .pane {
     grid-area: 1/1;
-  }
-  .pane + .pane {
     border: 0;
   }
   .pane[data-hidden='true'] {
     visibility: hidden;
     pointer-events: none;
   }
+}
+@media (any-pointer: coarse) {
   .viewer button,
   .tools a {
-    min-height: 37px;
-    min-width: 34px;
+    min-height: 44px;
+    min-width: 44px;
+    padding-inline: 4px;
+  }
+  .keys {
+    display: none;
+  }
+}
+@container (max-width:660px) {
+  .tools {
+    padding: 4px;
+    gap: 0;
   }
   .scroller {
     padding: 9px;
   }
   .title {
-    padding-block: 6px;
+    padding: 4px 10px;
+  }
+  .instructions {
+    font-size: 13px;
+  }
+  .pane:has(.instructions) .criterion {
+    display: none;
   }
 }
-
+@container (max-width:330px) {
+  .tools a,
+  .tools button {
+    min-width: 40px;
+    padding-inline: 3px;
+  }
+  .viewer .instructions button {
+    padding-inline: 8px;
+  }
+}
+@container (max-height:420px) {
+  .criterion,
+  .title:not(:has(button)) {
+    display: none;
+  }
+  .scroller {
+    padding: 5px;
+  }
+  .tools {
+    padding: 2px 5px;
+  }
+  .title {
+    padding: 0 8px;
+  }
+  .instructions {
+    min-height: 48px;
+    padding: 2px 6px;
+  }
+}
+@container (max-height:420px) and (min-width:560px) {
+  .pane:has(.instructions) {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) 200px;
+    grid-template-rows: auto minmax(0, 1fr);
+  }
+  .pane:has(.instructions) .title {
+    display: none;
+  }
+  .tools[data-cropping='true'] {
+    grid-column: 1;
+    grid-row: 1;
+  }
+  .instructions {
+    grid-column: 2;
+    grid-row: 1;
+    background: white;
+    gap: 1px;
+    border-block: 1px solid var(--v-line);
+  }
+  .viewer .instructions button {
+    font-size: 13px;
+    padding-inline: 7px;
+  }
+  .scroller {
+    grid-column: 1/-1;
+    grid-row: 2;
+  }
+  .keys {
+    display: none;
+  }
+}
 .callout {
   pointer-events: none;
   position: absolute;

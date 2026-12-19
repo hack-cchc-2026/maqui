@@ -1,3 +1,4 @@
+import { checkNotices } from './signature-notices'
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { generateKeyPair, SignJWT } from 'jose'
@@ -28,7 +29,7 @@ test('Access comprueba emisor, aplicación, caducidad, firma y correo', async ()
   await assert.rejects(verify(await sign(1)))
   await assert.rejects(verify(jwt, 'app', undefined, (await generateKeyPair('RS256')).publicKey))
 })
-test('El host público no admite cabeceras sin firma ni orígenes ajenos', async () => {
+test('El acceso público valida la identidad y los avisos de firma se aíslan por obra y rol', async () => {
   const host = 'rdi.example.org'
   Object.assign(process.env, {
     RDIF_MODE: 'account',
@@ -63,4 +64,5 @@ test('El host público no admite cabeceras sin firma ni orígenes ajenos', async
     ).status,
     403,
   )
+  await checkNotices()
 })

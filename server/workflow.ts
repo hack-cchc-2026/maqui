@@ -1,6 +1,6 @@
 import { displayRevision } from '../lib/revision'
 import { isDeepStrictEqual } from 'node:util'
-import type { Content, Doc, Event, Issue, Member, Rdi, Role, State } from '../lib/types'
+import type { Content, Doc, Event, Issue, Member, Rdi, Role, State, Source, Crop } from '../lib/types'
 import { needsReferral, officePrepares } from '../lib/types'
 import { allowed, ensure, type Action } from './input'
 
@@ -85,6 +85,18 @@ export function activeSignatures(events: Event[], state: State) {
   )
 }
 
+// Index identifies a specific reading even if a page has several citations.
+// Clients supply geometry only. Never accept replacement technical facts.
+export function withCrop(sources: Source[], input: Crop & { index: number }) {
+  const s = sources[input.index]
+  ensure(
+    s && s.kind === 'used' && !s.precedence && s.docId === input.docId && s.page === input.page,
+    'La selección debe corresponder a la página de una evidencia utilizada.',
+    422,
+  )
+  return sources.map((source, i) => (i === input.index ? { ...source, manualRect: input.rect } : source))
+}
+
 /** Transición pura. Los llamadores aún deben confirmar la vigencia bajo el bloqueo de la obra. */
 export function advance(r: Rdi, by: Member, input: Action, issue: Issue, folio?: string) {
   const a = input.action
@@ -120,6 +132,19 @@ export function advance(r: Rdi, by: Member, input: Action, issue: Issue, folio?:
     next.updatedAt = e.at
   }
 
+  function edit(c: Content, reason?: string) {
+    next.content = c
+    next.versions.push(c)
+    next.version++
+    log('Edición', reason)
+    // Guardar en Oficina nunca adelanta la etapa. Solo su firma deriva a Administración.
+    if (reviewer && by.role === 'admin') {
+      next.state = fromAdmin ? 'draft' : 'admin'
+      if (fromAdmin) log('Revisión reiniciada', 'La nueva versión requiere otra revisión de Oficina Técnica.')
+    }
+  }
+  if (a === 'save' || a === 'cropDraft')
+    allowed(!reviewer || officePrepares(r) || (by.role === 'admin' && policy.allowAdminEdit))
   switch (input.action) {
     case 'forward':
       allowed(needsReferral(r) && by.role === 'admin')
@@ -130,8 +155,14 @@ export function advance(r: Rdi, by: Member, input: Action, issue: Issue, folio?:
       next.state = 'office'
       log('Derivación a Oficina Técnica')
       break
+    case 'cropDraft': {
+      const sources = withCrop(r.content.sources, input)
+      if (isDeepStrictEqual(sources, r.content.sources)) return null
+      const s = sources[input.index]
+      edit({ ...r.content, sources }, 'Recorte manual de ' + s.code + ' · pág. ' + s.page)
+      break
+    }
     case 'save': {
-      allowed(!reviewer || officePrepares(r) || (by.role === 'admin' && policy.allowAdminEdit))
       const c = input.content
       if (isDeepStrictEqual(c, r.content)) return null
       const valid = [...(issue.finding?.sources ?? []), ...r.content.sources].filter((s) => s.kind === 'used')
@@ -145,15 +176,24 @@ export function advance(r: Rdi, by: Member, input: Action, issue: Issue, folio?:
         'Hay respaldos repetidos.',
         422,
       )
-      next.content = c
-      next.versions.push(c)
-      next.version++
-      log('Edición')
-      if (reviewer && !officePrepares(r)) {
-        next.state = fromAdmin ? 'draft' : 'admin'
-        if (fromAdmin)
-          log('Revisión reiniciada', 'La nueva versión requiere otra revisión de Oficina Técnica.')
+      // Keep a verified proposal and its precedence citations together. A
+      // professional can still remove all evidence to return to manual drafting.
+      if (c.sources.length && valid.some((s) => s.precedence)) {
+        const bundles = [issue.finding?.sources, r.content.sources]
+        ensure(
+          bundles.some(
+            (group) =>
+              group &&
+              isDeepStrictEqual(
+                c.sources,
+                group.filter((s) => s.kind === 'used'),
+              ),
+          ),
+          'Conserva las referencias de prelación junto con los respaldos de la propuesta.',
+          422,
+        )
       }
+      edit(c)
       break
     }
     case 'return':

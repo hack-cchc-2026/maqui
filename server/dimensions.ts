@@ -59,6 +59,41 @@ const scheduleRow = z.object({
     .nullable()
     .describe('Obligatoria si se ven parciales. Null si solo consta el alto directo.'),
 })
+export const scheduleInput = z.object({
+  lecturas: z
+    .array(
+      scheduleRow.extend({
+        modeloVentana: name.describe(
+          'Solo el código literal de una ventana, sin añadir nombres ni cifras de medida.',
+        ),
+        bordesMismoModeloYEtapaDeProyecto: z
+          .boolean()
+          .describe(
+            'true si en ambas fuentes se mide entre bordes del mismo modelo en proyecto. Los valores pueden diferir.',
+          ),
+      }),
+    )
+    .min(2)
+    .max(8),
+})
+
+// Use the short schema only for a named design schedule with a detectable
+// chain for every requested model. The same axis and sum checks still apply.
+export function canUseSchedule(text: string, hints: VerticalHint[]) {
+  const t = fold(text)
+  const ids = openingCode(text)?.split(' y ') ?? []
+  return (
+    !!ids.length &&
+    ids.length <= 4 &&
+    /\bcuadro\b/.test(t) &&
+    /\bventanas?\b/.test(t) &&
+    !/\b(?:interior|exterior|luz libre|antepecho|ejes?|fabricacion de|altura de fabricacion|vano|marco|puertas?)\b/.test(
+      t,
+    ) &&
+    ids.every((id) => hints.filter((h) => openingCode(h.code) === id).length === 1)
+  )
+}
+
 export const dimensionInput = z.object({
   lecturas: z
     .array(z.union([scheduleRow, dimension]))
@@ -79,8 +114,12 @@ export function checkReadings(
     const { pageKey, modeloVentana, ancho, altoElemento, cadenaVertical } = row
     const code = openingCode(modeloVentana)
     requireValue(
-      code && /^v[- ]?\d{1,3}$/i.test(modeloVentana) && row.bordesMismoModeloYEtapaDeProyecto,
-      'Confirma el modelo de ventana, sus bordes y la misma etapa de proyecto. Si no puedes, usa las lecturas por eje.',
+      code && /^v[- ]?\d{1,3}$/i.test(modeloVentana),
+      'Usa solo el código en modeloVentana, sin texto adicional. Separa los modelos por página.',
+    )
+    requireValue(
+      row.bordesMismoModeloYEtapaDeProyecto,
+      'Confirma que el ancho y alto corresponden a bordes homólogos del modelo en la misma etapa del proyecto. Si las referencias son distintas, usa las lecturas por eje o pide contexto.',
     )
     const base = {
       pageKey,
@@ -258,7 +297,11 @@ function checkChain(d: Dimension, hint?: VerticalHint) {
   if (!cadena) {
     requireValue(
       !hint && !['acumulada', 'parcial'].includes(d.magnitud),
-      'Falta desglosar la cadena de cotas. Amplía el detalle o deja el caso pendiente.',
+      hint
+        ? 'Falta el desglose vertical en el plano para ' +
+            hint.code +
+            '. Comprueba los rótulos inferior, superior y total en la imagen. Transcribe el antepecho y totalDesdePiso en cadenaVertical y solo la ventana en altoElemento.'
+        : 'Falta desglosar la cadena de cotas. Amplía el detalle o deja el caso pendiente.',
     )
     return ''
   }

@@ -1,3 +1,4 @@
+import { framedSource } from '@/lib/evidence'
 import { displayRevision } from '../lib/revision'
 import { useEffect, useRef, type ReactNode } from 'react'
 import {
@@ -226,15 +227,19 @@ export const docItem = (d: Doc): Item => ({
   page: 1,
   docId: d.id,
 })
-export const sourceItem = (s: Source): Item => ({
-  url: fileUrl('doc', s.docId),
-  label: s.code + ' · Rev. ' + displayRevision(s.rev),
-  page: s.page,
-  rect: s.rect,
-  marks: s.marks,
-  docId: s.docId,
-  criterion: [s.value, s.criterion].filter(Boolean).join(' · '),
-})
+export const sourceItem = (source: Source): Item => {
+  const s = framedSource(source)
+  return {
+    source: source.kind === 'used' && !source.precedence ? source : undefined,
+    url: fileUrl('doc', s.docId),
+    label: s.code + ' · Rev. ' + displayRevision(s.rev),
+    page: s.page,
+    rect: s.rect,
+    marks: s.marks,
+    docId: s.docId,
+    criterion: [s.value, s.criterion].filter(Boolean).join(' · '),
+  }
+}
 export function Track({ r }: { r: Rdi }) {
   const path: Role[] = r.author.role === 'field' ? ['field', 'office', 'admin'] : ['office', 'admin']
   return (

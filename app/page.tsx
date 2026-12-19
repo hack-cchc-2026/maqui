@@ -38,9 +38,8 @@ import {
   type Crop,
 } from '@/lib/types'
 import { type Item, Modal, Avatar, task, docItem, fileUrl, Library, when, nextRole } from './common'
-import { Interview, Findings, Versions, Diff, Editor, List } from './cases'
+import { PrecedenceNotice, Interview, Findings, Versions, Diff, Editor, List } from './cases'
 import { FollowForm } from './RdiForm'
-import { proposal } from './proposal'
 import Building from './Building'
 import { DocumentEditor } from './DocumentEditor'
 import { Docs } from './Documents'
@@ -85,7 +84,6 @@ type Dialog =
   | 'upload'
   | 'profile'
   | 'site'
-  | 'changes'
   | 'follow'
   | 'history'
   | 'context'
@@ -146,6 +144,8 @@ async function api(
         : { cache: 'no-store' },
     )
   } catch {
+    if (action === 'cropDraft' || action === 'cropFinding')
+      throw Error('Se perdió la conexión. Tu selección sigue aquí. Vuelve a guardar el recorte.')
     throw Error('Se perdió la conexión. Conservamos el texto de esta pantalla. Vuelve a intentarlo.')
   }
   if (onProgress && response.body && response.headers.get('content-type')?.includes('x-ndjson')) {
@@ -192,6 +192,21 @@ async function api(
   return result
 }
 
+// Only follow a task link after authentication and membership checks.
+async function taskWorkspace(data: Initial): Promise<Initial> {
+  const id = new URLSearchParams(location.search).get('tareas')
+  if (
+    id &&
+    'site' in data &&
+    data.mode === 'account' &&
+    id !== data.site.id &&
+    data.sites.some((site) => site.id === id)
+  ) {
+    return api('site', { id }, data)
+  }
+  return data
+}
+
 export default function Page() {
   const [w, setW] = useState<Initial>()
   const [error, setError] = useState('')
@@ -199,6 +214,7 @@ export default function Page() {
   useEffect(() => {
     let live = true
     api()
+      .then(taskWorkspace)
       .then((data) => {
         if (live) setW(data)
       })
@@ -280,7 +296,7 @@ function AccountAccess({
             throw Error('Inicia sesión con la cuenta anterior para continuar.')
           if (result.site.id !== resume.site.id) result = await api('site', { id: resume.site.id }, result)
         }
-        accept(result)
+        accept(resume ? result : await taskWorkspace(result))
       }}
       register={async (data) => {
         await api('signup', data)
@@ -288,7 +304,7 @@ function AccountAccess({
       create={async (data) => accept(await authenticated(api('newSite', data)))}
       refresh={async () => {
         const result = await authenticated(api())
-        accept(result)
+        accept(await taskWorkspace(result))
         return 'site' in result
       }}
       logout={async () => {
@@ -301,19 +317,49 @@ function AccountAccess({
   )
 }
 
+function initialScreen(w: Workspace): { view: View; id?: string; warning?: string } {
+  const params = new URLSearchParams(location.search)
+  if (w.mode === 'account' && params.has('tareas')) {
+    if (params.get('tareas') !== w.site.id)
+      return { view: 'tasks', warning: 'Esta cuenta no tiene acceso a la obra del aviso.' }
+    if (!params.has('rdi')) return { view: 'tasks' } // Earlier notifications linked to the task list.
+    const record = w.rdis.find((item) => item.id === params.get('rdi'))
+    if (
+      record &&
+      (record.state === 'office' || record.state === 'admin') &&
+      record.state === params.get('etapa') &&
+      String(record.version) === params.get('v') &&
+      task(record, w.user) &&
+      !record.signatures.some((s) => s.by.id === w.user.id)
+    ) {
+      return { view: 'editor', id: record.id }
+    }
+    return {
+      view: 'tasks',
+      warning:
+        'El borrador del aviso ya no está pendiente de tu firma en esa versión. Revisa tus tareas actuales.',
+    }
+  }
+  if (w.mode !== 'supabase' && w.user.role !== 'field' && !w.docs.length && !w.issues.length)
+    return { view: 'docs' }
+  return { view: w.user.role === 'admin' ? 'tasks' : 'new' }
+}
+
 function Desk({ initial }: { initial: Workspace }) {
   const [w, set] = useState(initial)
   const [bulkBusy, setBulkBusy] = useState(false)
   const [expired, setExpired] = useState(false)
   const canManage = w.mode === 'account' && w.user.role === 'admin'
-  const [view, setView] = useState<View>(
-    w.mode !== 'supabase' && w.user.role !== 'field' && !w.docs.length && !w.issues.length
-      ? 'docs'
-      : w.user.role === 'admin'
-        ? 'tasks'
-        : 'new',
-  )
-  const [error, setError] = useState('')
+  useEffect(() => {
+    const url = new URL(location.href)
+    if (url.searchParams.has('tareas')) {
+      for (const key of ['tareas', 'rdi', 'v', 'etapa']) url.searchParams.delete(key)
+      history.replaceState(history.state, '', url)
+    }
+  }, [])
+  const [entry] = useState(() => initialScreen(initial))
+  const [view, setView] = useState<View>(entry.view)
+  const [error, setError] = useState(entry.warning ?? '')
   const [notice, notify] = useState('')
   const [busy, setBusy] = useState(false)
   const [dialog, modal] = useState<Dialog>()
@@ -322,10 +368,9 @@ function Desk({ initial }: { initial: Workspace }) {
   const [place, locationText] = useState('')
   const [requestId, request] = useState('')
   const [group, groupIds] = useState<string[]>([])
-  const [current, select] = useState('')
+  const [current, select] = useState(entry.id ?? '')
   const [edit, editing] = useState(false)
   const [draft, update] = useState<{ id: string; version: number; content: Content }>()
-  const [proposed, propose] = useState<Content>()
   const [doc, documentToUpload] = useState<Doc>()
   const [items, files] = useState<Item[]>([])
   const [target, choose] = useState<Issue>()
@@ -333,7 +378,6 @@ function Desk({ initial }: { initial: Workspace }) {
   const [limits, setLimits] = useState<Record<string, string | undefined>>({})
   const [progress, run] = useState<Record<string, string>>({})
   const [activity, report] = useState<Record<string, string[]>>({})
-  const [crop, setCrop] = useState<Crop>()
   const requestLock = useRef(false)
   const unsent = useRef(new Map<string, { text: string; place: string; requestId: string }>())
   const role = w.user.role
@@ -384,8 +428,52 @@ function Desk({ initial }: { initial: Workspace }) {
     explain('')
   }
   function show(list: Item[]) {
-    files(list)
+    const sources = data?.sources ?? issue?.finding?.sources
+    const editable = r ? authorMode && (r.state !== 'approved' || edit) : mine && view === 'research'
+    files(
+      list.map((item) => {
+        const index = item.source && sources?.indexOf(item.source)
+        return editable && !updating && index !== undefined && index >= 0
+          ? { ...item, sourceIndex: index }
+          : item
+      }),
+    )
     popup('viewer')
+  }
+  function saveCrop(selection: Crop, index: number) {
+    perform(async () => {
+      if (!issue) throw Error('Abre la evidencia desde la investigación o el borrador.')
+      const currentSource = (data?.sources ?? issue.finding?.sources)?.[index]
+      if (
+        !currentSource ||
+        !items.some((item) => item.sourceIndex === index && item.source === currentSource)
+      )
+        throw Error('La evidencia cambió. Cierra el visor y vuelve a abrirla.')
+      const payload = { ...selection, index }
+      if (r) {
+        if (!authorMode || (dirty && draft?.version !== r.version))
+          throw Error('Actualiza la ficha antes de recortar.')
+        const fresh = await call('cropDraft', { ...expected(r), ...payload })
+        const updated = fresh.rdis.find((x) => x.id === r.id)!
+        // Preserve local form edits without signing or submitting them with the crop.
+        update(
+          dirty && data
+            ? { id: r.id, version: updated.version, content: { ...data, sources: updated.content.sources } }
+            : undefined,
+        )
+      } else {
+        const f = issue.finding
+        if (!f) throw Error('Actualiza la investigación antes de recortar.')
+        await call('cropFinding', {
+          id: issue.id,
+          attemptId: f.attemptId ?? null,
+          previous: f.sources[index]?.manualRect ?? null,
+          ...payload,
+        })
+      }
+      popup()
+      notify(r ? 'Recorte guardado en el borrador' : 'Recorte guardado en la evidencia')
+    })
   }
   function change(c: Content) {
     if (r) update({ id: r.id, content: c, version: draft?.id === r.id ? draft.version : r.version })
@@ -411,7 +499,15 @@ function Desk({ initial }: { initial: Workspace }) {
           const fresh = await api().catch(() => null)
           if (fresh && 'site' in fresh && fresh.site.id === w.site.id && fresh.user.id === w.user.id) {
             set(fresh)
-            if (dirty && fresh.rdis.find((x) => x.id === r?.id)?.version !== draft?.version) modal('conflict')
+            const latest = fresh.rdis.find((x) => x.id === r?.id)
+            if (
+              dirty &&
+              (latest?.version !== draft?.version ||
+                latest?.state !== r?.state ||
+                !latest ||
+                !task(latest, fresh.user))
+            )
+              modal('conflict')
           }
         }
         setError(e.message)
@@ -424,9 +520,9 @@ function Desk({ initial }: { initial: Workspace }) {
   }
   async function save() {
     if (!r || !data || !dirty) return w
-    if (r.version !== draft?.version) {
+    if (r.version !== draft?.version || !authorMode) {
       popup('conflict')
-      throw Error('Hay una versión más reciente. Compara los cambios antes de seguir.')
+      throw Error('Cambió la versión o el responsable. Compara los cambios antes de seguir.')
     }
     const next = await call('save', { ...expected(r), content: data })
     update(undefined)
@@ -435,16 +531,13 @@ function Desk({ initial }: { initial: Workspace }) {
   function expected(record: Rdi) {
     return { id: record.id, version: record.version, state: record.state }
   }
-  async function investigate(id: string, from = w, selection?: Crop) {
+  async function investigate(id: string, from = w) {
     setLimits((prev) => ({ ...prev, [id]: undefined }))
     report((p) => ({ ...p, [id]: [] }))
     run((p) => ({ ...p, [id]: 'busy' }))
     try {
-      const fresh = await api(
-        'analyze',
-        { id, crop: selection, attemptId: crypto.randomUUID() },
-        from,
-        (line) => report((p) => ({ ...p, [id]: [...(p[id] || []), line] })),
+      const fresh = await api('analyze', { id, attemptId: crypto.randomUUID() }, from, (line) =>
+        report((p) => ({ ...p, [id]: [...(p[id] || []), line] })),
       )
       set((prev) =>
         prev.site.id !== from.site.id || prev.user.id !== from.user.id
@@ -469,7 +562,6 @@ function Desk({ initial }: { initial: Workspace }) {
     popup()
     editing(false)
     update(undefined)
-    setCrop(undefined)
     window.scrollTo(0, 0)
   }
   function navTo(next: View, id = '') {
@@ -555,7 +647,7 @@ function Desk({ initial }: { initial: Workspace }) {
       return
     }
     if (kind === 'research') {
-      if (issue) void investigate(issue.id, w, crop)
+      if (issue) void investigate(issue.id)
       return
     }
     perform(async () => {
@@ -615,7 +707,6 @@ function Desk({ initial }: { initial: Workspace }) {
       write(cached?.text || '')
       locationText(cached?.place || '')
       request(cached?.requestId || '')
-      setCrop(undefined)
       if (kind === 'site' || fresh.site?.id !== w.site.id || !fresh.rdis?.some((x) => x.id === current)) {
         groupIds([])
         go(kind === 'newSite' ? 'docs' : 'tasks')
@@ -668,7 +759,7 @@ function Desk({ initial }: { initial: Workspace }) {
       }}
       limit={limits[issue.id]}
       error={updating ? undefined : progress[issue.id]}
-      research={() => investigate(issue.id, w, crop)}
+      research={() => investigate(issue.id)}
       createActions={
         view === 'research' &&
         mine &&
@@ -693,38 +784,7 @@ function Desk({ initial }: { initial: Workspace }) {
           </div>
         )
       }
-      actions={
-        <>
-          {crop && (
-            <p className="muted">
-              Recorte humano · pág. {crop.page}{' '}
-              <button className="link" onClick={() => setCrop(undefined)}>
-                Quitar
-              </button>
-            </p>
-          )}
-          {r &&
-            data &&
-            authorMode &&
-            finding &&
-            finding.outcome !== 'review' &&
-            finding.outcome !== 'missing' &&
-            !updating &&
-            !progress[issue.id] &&
-            !same(data, proposal(issue, data, finding)) && (
-              <button
-                className="primary full"
-                onClick={() => {
-                  propose(proposal(issue, data, finding))
-                  popup('changes')
-                }}
-              >
-                <Check />
-                Revisar propuesta
-              </button>
-            )}
-        </>
-      }
+      draftSources={data?.sources}
     />
   )
   return (
@@ -937,7 +997,6 @@ function Desk({ initial }: { initial: Workspace }) {
               active={issue}
               select={(id) => {
                 select(id)
-                setCrop(undefined)
                 if (window.innerWidth < 960) document.getElementById('evidence')?.scrollIntoView()
               }}
               open={open}
@@ -959,7 +1018,11 @@ function Desk({ initial }: { initial: Workspace }) {
               change={change}
               edit={() => editing(true)}
               editable={
-                authorMode && (edit || r.state === 'draft' || r.state === 'returned' || officePrepares(r))
+                authorMode &&
+                (edit ||
+                  r.state === 'draft' ||
+                  r.state === 'returned' ||
+                  (officePrepares(r) && r.author.role === 'admin'))
               }
               show={show}
               act={action}
@@ -1011,7 +1074,13 @@ function Desk({ initial }: { initial: Workspace }) {
           close={() => {
             if (
               !bulkBusy &&
-              !((dialog === 'template' || dialog === 'follow' || dialog === 'editDocument') && busy)
+              !(
+                (dialog === 'template' ||
+                  dialog === 'follow' ||
+                  dialog === 'viewer' ||
+                  dialog === 'editDocument') &&
+                busy
+              )
             )
               popup()
           }}
@@ -1026,7 +1095,6 @@ function Desk({ initial }: { initial: Workspace }) {
               upload: doc ? 'Nueva revisión' : 'Cargar documentos',
               profile: credentials ? 'Cambiar perfil' : 'Mi cuenta',
               site: 'Elegir obra',
-              changes: 'Revisar propuesta',
               follow: 'Respuesta y seguimiento',
               history: 'Versiones y aprobaciones',
               context: 'Aportar contexto',
@@ -1040,19 +1108,7 @@ function Desk({ initial }: { initial: Workspace }) {
           {errorBox}
           {dialog === 'viewer' && (
             <div className="viewer">
-              <Viewer
-                items={items}
-                onCrop={
-                  mine && ['research', 'editor'].includes(view)
-                    ? (selection) => {
-                        setCrop(selection)
-                        popup()
-                        notify('Recorte humano seleccionado para la investigación')
-                        if (issue) void investigate(issue.id, w, selection)
-                      }
-                    : undefined
-                }
-              />
+              <Viewer items={items} onCrop={saveCrop} saving={busy} />
             </div>
           )}
           {dialog === 'profile' && (
@@ -1276,7 +1332,6 @@ function Desk({ initial }: { initial: Workspace }) {
                         const saved = await save()
                         const next = await call('context', { id: target!.id, text: reason }, saved)
                         popup()
-                        setCrop(undefined)
                         void investigate(target!.id, next)
                       })
                     }
@@ -1330,6 +1385,9 @@ function Desk({ initial }: { initial: Workspace }) {
               {(r?.content.question || (!r && prefill(issue))) && (
                 <p className="notice">{r?.content.question || finding?.question}</p>
               )}
+              <PrecedenceNotice
+                sources={r?.content.sources ?? (prefill(issue) && finding ? finding.sources : [])}
+              />
               {canReviewInOffice(w.members, r?.author || w.user) ? (
                 <p>
                   El borrador y la investigación quedarán en Mis tareas de Oficina Técnica. Podrán completar y
@@ -1352,42 +1410,6 @@ function Desk({ initial }: { initial: Workspace }) {
                   onClick={forward}
                 >
                   Confirmar derivación
-                </button>
-              </div>
-            </>
-          )}
-          {dialog === 'changes' && data && proposed && (
-            <>
-              <p>Compara los campos propuestos con el borrador. Tu asunto se conserva.</p>
-              <Diff
-                onlyChanges
-                before={data}
-                after={proposed}
-                skip={(k) => propose({ ...proposed, [k]: data[k] })}
-              />
-              {same(data, proposed) && <p>Sin cambios por incorporar.</p>}
-              <div className="actions sticky">
-                <button className="secondary" onClick={() => popup()}>
-                  Cancelar
-                </button>
-                <button
-                  className="primary"
-                  disabled={busy || same(data, proposed)}
-                  onClick={() =>
-                    perform(async () => {
-                      if (!r) return
-                      if (draft && draft.version !== r.version) {
-                        popup('conflict')
-                        return
-                      }
-                      await call('save', { ...expected(r), content: proposed })
-                      update(undefined)
-                      popup()
-                      notify('Propuesta incorporada y guardada')
-                    })
-                  }
-                >
-                  Aceptar propuesta
                 </button>
               </div>
             </>
@@ -1419,8 +1441,8 @@ function Desk({ initial }: { initial: Workspace }) {
                 <>
                   <p>
                     {w.user.name}, ¿quieres firmar esta versión como {roles[role].toLowerCase()}?
-                    {r.state === 'draft' &&
-                      (role === 'field' ? ' Pasará a Oficina Técnica.' : ' Pasará a Administración de obra.')}
+                    {role === 'field' && ' Pasará a Oficina Técnica.'}
+                    {role === 'office' && ' Pasará a Administración de obra.'}
                   </p>
                   <p className="notice">{r.content.question}</p>
                   {!r.content.sources.length && (
@@ -1434,6 +1456,7 @@ function Desk({ initial }: { initial: Workspace }) {
                   )}
                 </>
               )}
+              {(dialog === 'sign' || dialog === 'issue') && <PrecedenceNotice sources={r.content.sources} />}
               {dialog === 'issue' && (
                 <p>
                   Se asignará un folio y el PDF quedará inmutable en el registro de esta obra. La emisión no

@@ -1,3 +1,4 @@
+import type { ReasoningEffort } from '../lib/types'
 import { LunaUsageMeter } from './luna-usage'
 import { randomBytes } from 'node:crypto'
 import { setTimeout as pause } from 'node:timers/promises'
@@ -80,6 +81,7 @@ export class LunaDiagnostics {
   readonly ref = 'LUNA-' + randomBytes(5).toString('hex').toUpperCase()
   private readonly start = performance.now()
   readonly usage = new LunaUsageMeter()
+  verificationEffort: ReasoningEffort = 'high'
   private retried = false
   stage: 'context' | 'research' | 'verification' = 'context'
 
@@ -114,7 +116,12 @@ export class LunaDiagnostics {
   readonly fetch: typeof fetch = async (url, options) => {
     const signal = options?.signal
     signal?.throwIfAborted()
-    const send = () => this.usage.send(this.stage, async () => this.transport(url, options))
+    const send = () =>
+      this.usage.send(
+        this.stage,
+        async () => this.transport(url, options),
+        this.stage === 'verification' ? this.verificationEffort : 'high',
+      )
     if (
       this.stage === 'context' ||
       this.retried ||

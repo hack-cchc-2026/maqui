@@ -1,3 +1,4 @@
+import { validRect } from '../lib/evidence'
 import { MAX_DOCUMENT_PAGES } from '../lib/document-limits'
 import { labels } from '../lib/template'
 import { requestFields, followFields } from './form-input'
@@ -69,10 +70,17 @@ const templateBoxes = z
       }),
   )
 const region = { docId: id, page: z.number().int().min(1).max(MAX_DOCUMENT_PAGES), rect }
+const framing = {
+  ...region,
+  rect: rect.refine(validRect),
+  index: z.number().int().nonnegative(),
+}
 const source = z.strictObject({
   ...region,
   rect: rect.optional(),
+  manualRect: framing.rect.optional(),
   attached: z.literal(true).optional(),
+  precedence: z.literal(true).optional(),
   marks: z.array(rect).min(1).max(6).optional(),
   code: id,
   rev: id,
@@ -170,6 +178,14 @@ export const command = z.discriminatedUnion('action', [
     events: z.number().int().nonnegative(),
     follow: followFields,
   }),
+  z.strictObject({
+    action: z.literal('cropFinding'),
+    ...target,
+    ...framing,
+    attemptId: z.uuid().nullable(),
+    previous: framing.rect.nullable(),
+  }),
+  z.strictObject({ action: z.literal('cropDraft'), ...expected, ...framing }),
   z.strictObject({ action: z.literal('save'), ...expected, content }),
   z.strictObject({ action: z.literal(['sign', 'issue', 'forward']), ...expected }),
   z.strictObject({ action: z.literal(['return', 'close']), ...expected, reason: text }),

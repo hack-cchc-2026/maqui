@@ -9,6 +9,8 @@ import { GET as file } from '../app/api/file/route'
 import { closeLocal, scoped, transaction } from '../server/db'
 import { workspace } from '../server/repository'
 import { download, execute, type ResponseData } from '../server/service'
+import { seriesState } from '../lib/document-edit'
+import { loadIndexes } from '../server/index-store'
 import { command } from '../server/input'
 import type { Role, Rdi, Workspace } from '../lib/types'
 
@@ -93,9 +95,54 @@ test('API real valida sesión, origen, rol, obra, forma singular e idempotencia 
   const a = (await first.json()) as ResponseData,
     b = (await second.json()) as ResponseData
   assert.deepEqual(a.ids, b.ids)
-  const create = { action: 'create', id: a.ids![0] }
+  // Fixture with an already checked result. The human crop must never re-run analysis.
+  const id = a.ids![0],
+    attemptId = crypto.randomUUID()
+  const result = await request('field', 'analyze', { id, attemptId })
+  const finding = result.issues.find((i) => i.id === id)!.finding!
+  const index = finding.sources.findIndex((s) => s.kind === 'used')
+  const source = finding.sources[index]
+  await scoped(field, true, ({ q }) =>
+    q(
+      "update rdif.issues set finding=jsonb_set(finding,'{verified}','true'::jsonb) where site_id=$1 and id=$2",
+      [field.siteId, id],
+    ),
+  )
+  const selection = { docId: source.docId, page: source.page, index, rect: [0.15, 0.21, 0.5, 0.32] }
+  const crop = { action: 'cropFinding', id, attemptId, previous: null, ...selection }
+  assert.equal((await send({ ...crop, page: source.page + 1 })).status, 422)
+  assert.equal((await send({ ...crop, rect: [0, 0, 0.001, 1] })).status, 422)
+  assert.equal((await send({ ...crop, attemptId: crypto.randomUUID() })).status, 409)
+  assert.equal(
+    (await send({ ...crop, index: finding.sources.findIndex((s) => s.kind === 'discarded') })).status,
+    422,
+  )
+  assert.equal((await send(crop)).status, 200)
+  assert.equal((await send(crop)).status, 409)
+  const create = { action: 'create', id, attemptId }
   const [r1, r2] = await Promise.all([send(create), send(create)])
-  assert.equal((await r1.json()).focus, (await r2.json()).focus)
+  const created = (await r1.json()) as ResponseData
+  assert.equal(created.focus, (await r2.json()).focus)
+  const saved = lookup(created, created.focus!)
+  assert.deepEqual(saved.content.sources[0], { ...source, manualRect: selection.rect })
+  assert.equal((await send({ ...crop, previous: selection.rect })).status, 409)
+  const frame = { ...selection, index: 0, rect: [0.1, 0.2, 0.71, 0.45] }
+  await assert.rejects(step('office', saved, 'cropDraft', frame), /permiso/)
+  await assert.rejects(step('field', saved, 'cropDraft', { ...frame, docId: 'other' }), /página/)
+  const edited = await step('field', saved, 'cropDraft', frame)
+  assert.equal(edited.version, saved.version + 1)
+  assert.deepEqual(edited.versions[0], saved.content)
+  assert.deepEqual(edited.content.sources[0], { ...source, manualRect: frame.rect })
+  const repeated = await step('field', edited, 'cropDraft', frame)
+  assert.equal(repeated.version, edited.version)
+  await assert.rejects(step('field', saved, 'cropDraft', frame), /versión/)
+  const signed = await step('field', edited)
+  await assert.rejects(step('field', signed, 'cropDraft', frame), /permiso/)
+  const office = await step('office', signed, 'cropDraft', { ...frame, rect: [0, 0, 0.5, 0.5] })
+  assert.deepEqual(office.signatures, signed.signatures)
+  assert.equal(office.state, 'office')
+  await step('office', office, 'close', { reason: 'Fin de prueba de recorte' })
+
   const original = await file(new NextRequest(url + 'file?doc=a-103-04', { headers: { host, cookie } }))
   assert.equal(original.status, 200)
   assert.equal(original.headers.get('content-type'), 'application/pdf')
@@ -154,6 +201,18 @@ test('Oficina devuelve al autor y política C conserva las firmas de las version
   const again = await step('field', r)
   assert.equal(again.signatures.length, 1)
   assert.equal(active.state, 'office')
+  const edit = { content: { ...active.content, subject: 'Revisión de vano V-01' } }
+  await assert.rejects(step('field', active, 'save', edit), /permiso/)
+  await assert.rejects(step('admin', active, 'save', edit), /permiso/)
+  await assert.rejects(
+    step('office', active, 'save', {
+      content: {
+        ...active.content,
+        sources: active.content.sources.map((s) => ({ ...s, page: s.page + 1 })),
+      },
+    }),
+    /respaldo/,
+  )
   active = await step('office', active, 'return', { reason: 'Corregir el asunto' })
   assert.equal(active.state, 'returned')
   assert.equal(active.signatures.length, 0)
@@ -219,6 +278,48 @@ test('Vigencia antes de cada firma y emisión, fallo transaccional, doble export
       type: 'Plano',
       file: new File([new Uint8Array(data)], 'prueba.pdf', { type: 'application/pdf' }),
     })
+  // Derived text follows the revision in the same transaction. Changing a
+  // label preserves it, replacing or deleting the PDF removes the old row.
+  const indexOf = (id: string, site = 'robles') => transaction(field, (q) => loadIndexes(q, site, [id]))
+  const uploaded = await upload('TEST-IND', '01')
+  const original = uploaded.docs.find((doc) => doc.code === 'TEST-IND')!
+  assert.equal((await indexOf(original.id)).get(original.id)?.length, original.pages)
+  assert.equal((await indexOf(original.id, 'other')).size, 0)
+  const edit = {
+    id: original.id,
+    code: original.code,
+    rev: original.rev,
+    title: 'Nueva descripción',
+    type: original.type,
+    discipline: original.discipline,
+  }
+  const renamed = await request('admin', 'editDocument', {
+    ...edit,
+    previous: seriesState(uploaded.docs, original.code),
+  })
+  assert.equal((await indexOf(original.id)).size, 1)
+  const replaced = await request('admin', 'editDocument', {
+    ...edit,
+    previous: seriesState(renamed.docs, original.code),
+    file: new File([new Uint8Array(bytes)], 'otra.pdf', { type: 'application/pdf' }),
+  })
+  const replacement = replaced.docs.find((doc) => doc.code === original.code)!
+  assert.notEqual(original.id, replacement.id)
+  assert.equal((await indexOf(original.id)).size, 0)
+  assert.equal((await indexOf(replacement.id)).size, 1)
+  await request('admin', 'deleteDocument', {
+    id: replacement.id,
+    previous: seriesState(replaced.docs, original.code),
+  })
+  assert.deepEqual(
+    await transaction(field, (q) =>
+      q('select revision_id from rdif.document_index where revision_id in ($1,$2)', [
+        original.id,
+        replacement.id,
+      ]),
+    ),
+    [],
+  )
   await upload('A-107', '02')
   assert.equal(lookup(await work(), d.id).alerts.length, 0)
   const updated = await upload('A-103', '05', await readFile('fixtures/A-103-05.pdf'))

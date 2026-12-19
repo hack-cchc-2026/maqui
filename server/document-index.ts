@@ -1,3 +1,5 @@
+import type { IndexedPage } from '../lib/types'
+import { enrich } from './technical-index'
 import { execFile } from 'node:child_process'
 import { createHash } from 'node:crypto'
 import { MAX_DOCUMENT_PAGES } from '../lib/document-limits'
@@ -39,7 +41,7 @@ const recognize = `
     } finally { await worker.terminate() }
   })().catch(()=>process.exit(1))
 `
-async function extract(bytes: Uint8Array): Promise<Page[]> {
+async function extract(bytes: Uint8Array): Promise<IndexedPage[]> {
   const data = await pipe(
     'pdftotext',
     ['-l', String(MAX_DOCUMENT_PAGES), '-layout', '-enc', 'UTF-8', '-', '-'],
@@ -68,14 +70,14 @@ async function extract(bytes: Uint8Array): Promise<Page[]> {
       break
     } // Mantener disponible el texto nativo y la inspección visual.
   }
-  return pages
+  return pages.map(enrich)
 }
 
 // Se necesita el PDF autorizado completo en cada solicitud. Sin acceso por ID, nombre o hash.
-const cache = new Map<string, Page[]>()
-const running = new Map<string, Promise<Page[]>>()
+const cache = new Map<string, IndexedPage[]>()
+const running = new Map<string, Promise<IndexedPage[]>>()
 const weight = (pages: Page[]) => pages.reduce((total, p) => total + p.text.length + 64, 0)
-export async function indexPdf(bytes: Uint8Array): Promise<Page[]> {
+export async function indexPdf(bytes: Uint8Array): Promise<IndexedPage[]> {
   if (bytes.length > 16 * 1024 ** 2 || Buffer.from(bytes.subarray(0, 5)).toString() !== '%PDF-') return []
   const hash = createHash('sha256').update(bytes).digest('hex')
   const cached = cache.get(hash)
@@ -121,7 +123,7 @@ function tokens(text: string) {
       .replace(/\p{M}/gu, '')
       .replace(/\b(\d+(?:[.,]\d+)?)\s+(mm|cm|kg|mpa)\b/g, '$1$2')
       .replace(/\b([a-z]{1,4})-?0*(\d+)\b/g, '$1$2')
-      .match(/[a-z]+\d*|\d+(?:[.,]\d+)?[a-z]+|\d+(?:\.\d+)+/g) ?? []
+      .match(/\d{1,3}\/\d{1,3}|[a-z]+\d*|\d+(?:[.,]\d+)?[a-z]+|\d+(?:\.\d+)+/g) ?? []
   )
     .filter((w) => w.length > 1 && !stop.has(w))
     .map((w) => w.replace(/iones$/, 'ion').replace(/([aeiou])s$/, '$1'))

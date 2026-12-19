@@ -1,8 +1,9 @@
+import { answerCandidates, answerDocument, answerMatch, technicalTerms } from './technical-index'
 import { displayRevision } from '../lib/revision'
 import { rankDocuments } from './catalog'
 import { createHash } from 'node:crypto'
 import { rerank } from './semantic'
-import type { Doc, Investigation } from '../lib/types'
+import type { Doc, Investigation, IndexedPage } from '../lib/types'
 import { indexPdf, searchPages } from './document-index'
 import { readDocument } from './research'
 import { fold } from './topics'
@@ -10,14 +11,9 @@ import { asksForTitle, drawingBody, relevance } from './drawing'
 export { matchingScalar, sameProperty } from './nominal'
 
 // Reuse only lexical hits from the same authorized PDF contents. A fresh read is
-// mandatory on every attempt. Neither opaque tool keys nor citations are cached.
+// mandatory before opening any evidence. No tool keys or citations are cached.
 const recent = new Map<string, ReturnType<typeof searchPages>>()
-function lookup(
-  pages: Awaited<ReturnType<typeof indexPdf>>,
-  query: string,
-  limit: number,
-  fingerprint: string,
-) {
+function lookup(pages: Parameters<typeof searchPages>[0], query: string, limit: number, fingerprint: string) {
   const key = createHash('sha256')
     .update(JSON.stringify([query, limit, fingerprint]))
     .digest('hex')
@@ -36,9 +32,34 @@ export function decisive(hits: { score: number; matches: number }[]) {
 
 export function retrieval(input: Investigation, docs: Map<string, Doc>, signal: AbortSignal) {
   const cache = new Map<string, ReturnType<typeof indexPdf>>()
+  // Batch the authorized lookup without caching a user's authorization or
+  // retaining a database transaction while calling the model.
+  const loading = new Map<string, Promise<void>>()
+  async function warm(keys: string[]) {
+    if (!input.loadIndex || signal.aborted) return
+    const missing = [...new Set(keys)].filter((k) => docs.get(k)?.current && !loading.has(k))
+    const load = input.loadIndex
+    let chain = Promise.resolve()
+    for (let i = 0; i < missing.length; i += 8) {
+      const batch = missing.slice(i, i + 8)
+      chain = chain.then(async () => {
+        if (signal.aborted) return
+        const stored = await load(batch.map((k) => docs.get(k)!.id))
+        for (const k of batch) {
+          const d = docs.get(k)!
+          const pages = stored.get(d.id)
+          if (pages?.length === d.pages && !cache.has(k)) cache.set(k, Promise.resolve(pages))
+        }
+      })
+      for (const key of batch) loading.set(key, chain)
+    }
+    await Promise.all(keys.map((k) => loading.get(k)))
+  }
   async function indexed(key: string) {
     const doc = docs.get(key)
-    if (!doc || signal.aborted) return []
+    if (!doc?.current || signal.aborted) return []
+    if (!cache.has(key)) await warm([key])
+    if (signal.aborted) return []
     if (!cache.has(key))
       cache.set(
         key,
@@ -48,17 +69,42 @@ export function retrieval(input: Investigation, docs: Map<string, Doc>, signal: 
       )
     return cache.get(key)!
   }
+
+  async function answers(query: string) {
+    const terms = technicalTerms(query)
+    const matches: { doc: Doc; page: number }[] = []
+    let reviewed = 0,
+      partial = false
+    const candidates = answerCandidates(docs)
+    await warm(candidates.map(([k]) => k))
+    for (const [key, doc] of candidates) {
+      if (signal.aborted) break
+      const pages = await indexed(key)
+      const named = answerDocument(doc)
+      if (!named && !pages.some((p) => p.terms.forum)) continue
+      if (pages.length !== doc.pages || pages.some((p) => !p.text.trim() || p.ocr)) partial = true
+      reviewed++
+      for (const page of pages) {
+        if ((named || page.terms.forum) && answerMatch(terms, page)) matches.push({ doc, page: page.page })
+      }
+    }
+    return { matches, partial, reviewed }
+  }
   async function search(
     keys: string[],
     query: string,
     limit: number,
     followUp?: { previous: string; reply: string },
+    mode: 'general' | 'partidas' | 'elementos' | 'propiedades' = 'general',
   ) {
     // Score a whole collection with shared term frequencies. Otherwise a term
     // repeated on every drawing has the same weight as a unique model code.
     // Stable order allows a clarification to reuse the same corpus even when
     // title ranking has reordered the shortlist. Never use random tool keys.
     keys = [...new Set(keys)].sort((a, b) => docs.get(a)!.id.localeCompare(docs.get(b)!.id))
+    await warm(keys)
+    const target = technicalTerms(query)
+    const fields: IndexedPage['terms'][] = []
     const leaves: { page: number; text: string }[] = []
     const origins: { document: string; page: number; fit?: ReturnType<typeof relevance> }[] = []
     const technical = !asksForTitle(query)
@@ -66,11 +112,12 @@ export function retrieval(input: Investigation, docs: Map<string, Doc>, signal: 
       const batch = keys.slice(i, i + 3)
       const documents = await Promise.all(batch.map(indexed))
       for (const [j, pages] of documents.entries()) {
-        for (const { page, text } of pages) {
+        for (const { page, text, terms } of pages) {
           const document = batch[j]
           const drawing = technical && /plano|lamina/.test(fold(docs.get(document)!.type))
           const body = drawing ? drawingBody(text) : text
           const fit = drawing ? relevance(query, body, body === text ? '' : text) : undefined
+          fields.push(terms)
           origins.push({ document, page, fit })
           leaves.push({ page: origins.length, text: body })
         }
@@ -104,7 +151,19 @@ export function retrieval(input: Investigation, docs: Map<string, Doc>, signal: 
       .map((hit) => {
         const source = origins[hit.page - 1]
         const doc = docs.get(source.document)!
+        const terms = fields[hit.page - 1]
+        const exactItem = target.items.some((t) => terms.items.includes(t))
+        const exactModel = target.elements.some((t) => /\d/.test(t) && terms.elements.includes(t))
+        const property = target.properties.some((t) => terms.properties.includes(t))
+        // Index hints can break ties, but are not additional literal occurrences.
+        const bonus =
+          source.fit === 'stamp' || source.fit === 'foreign'
+            ? 0
+            : (exactItem ? (mode === 'partidas' ? 0.65 : 0.35) : 0) +
+              (exactModel ? (mode === 'elementos' ? 0.35 : 0.2) : 0) +
+              (property && mode === 'propiedades' ? 0.25 : 0)
         const weight =
+          (1 + bonus) *
           weights.get(source.document)! *
           (source.fit === 'match'
             ? 1.35
@@ -119,7 +178,7 @@ export function retrieval(input: Investigation, docs: Map<string, Doc>, signal: 
     const ranked = followUp || decisive(output) ? output : await rerank(output, query, signal)
     return ranked.slice(0, limit)
   }
-  return { indexed, search }
+  return { indexed, search, warm, answers }
 }
 
 export function requiresContrast(text: string) {

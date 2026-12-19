@@ -9,14 +9,26 @@ import { requestMetadata } from './request-metadata'
 import { isDeepStrictEqual } from 'node:util'
 import type { Issue, Workspace, Rdi, Crop } from '../lib/types'
 import { allowed, ensure, Problem, type Command } from './input'
-import { addDocument, hash, readFileBytes, scoped, storeFile, type Scope, type Session } from './db'
+import {
+  demo,
+  accounts,
+  signatureMailer,
+  addDocument,
+  hash,
+  readFileBytes,
+  scoped,
+  storeFile,
+  type Scope,
+  type Session,
+} from './db'
+import { queueSignature } from './signature-notices'
 import { workspace, persist, insertTopic, documents } from './repository'
-import { advance, alerts, draft, responsible, event } from './workflow'
+import { advance, alerts, draft, responsible, event, withCrop } from './workflow'
 import { analyze, split } from './analysis'
 import { conflicts, place, kind, openingCode } from './topics'
 import { activeTemplate, changeTemplate, renderForSite } from './templates'
 import { inspectPdf } from './pdf'
-import { indexPdf } from './document-index'
+import { loadIndexes, prepareIndex, storeIndex } from './index-store'
 
 type Extras = { focus?: string; ids?: string[]; createdFromProposal?: true }
 export type ResponseData = Workspace & Extras
@@ -107,29 +119,24 @@ async function research(
       docs,
       issued: w.rdis.filter((r) => r.state === 'issued'),
       crop,
-      hasDraft: w.rdis.some((r) => r.issueId === id),
     }
   })
   report?.('Obra y permisos verificados · ' + input.docs.length + ' revisiones vigentes')
   const finding = await analyze({
     report,
     ...input,
+    loadIndex:
+      demo() || accounts()
+        ? async (ids) => {
+            allowed(ids.every((id) => input.docs.some((d) => d.id === id)))
+            return scoped(session, false, ({ q, site }) => loadIndexes(q, site.id, ids))
+          }
+        : undefined,
     read: async (docId) => {
       allowed(input.docs.some((d) => d.id === docId))
       return researchFile(session, docId)
     },
   })
-  // A quick draft can exist before Luna has selected its evidence. Offer the
-  // specialty with the proposal, without editing a version already under review.
-  if (input.hasDraft && finding.verified && finding.outcome === 'new') {
-    const cited = new Set(finding.sources.filter((s) => s.kind === 'used').map((s) => s.docId))
-    const fields = await requestMetadata(
-      input.docs.filter((d) => cited.has(d.id)),
-      finding.sources,
-      (docId) => researchFile(session, docId),
-    )
-    if (fields.disciplines) finding.planDisciplines = fields.disciplines
-  }
   await scoped(session, true, async (ctx) => {
     const w = await workspace(ctx)
     openIssue(w, id)
@@ -269,6 +276,7 @@ async function transition(ctx: Scope, w: Workspace, input: Extract<Command, { ve
     )
   }
   await persist(q, site.id, next, r, ack, pdfId)
+  if (input.action === 'sign' && ctx.account && signatureMailer()) await queueSignature(ctx, next)
 }
 
 // Resolve optional form defaults before taking the write lock. Use only
@@ -301,10 +309,31 @@ export async function execute(
     return scoped(session, false, workspace)
   }
   const defaults = input.action === 'create' ? await draftDefaults(session, input.id) : undefined
-  return scoped(session, true, async (ctx) => {
+  const result = await scoped(session, true, async (ctx) => {
     const { q, site, user } = ctx
     const extra: Extras = {}
     switch (input.action) {
+      case 'cropFinding': {
+        const w = await workspace(ctx)
+        const issue = openIssue(w, input.id)
+        const f = issue.finding
+        ensure(
+          !w.rdis.some((r) => r.issueId === issue.id),
+          'Esta investigación ya tiene borrador. Abre la ficha para recortar.',
+        )
+        ensure(
+          f &&
+            (f.attemptId ?? null) === input.attemptId &&
+            isDeepStrictEqual(f.sources[input.index]?.manualRect ?? null, input.previous),
+          'La evidencia cambió. Actualiza la investigación antes de recortar.',
+        )
+        const sources = withCrop(f.sources, input)
+        await q(
+          `update rdif.issues set finding=$3::text::jsonb,research_id=null where site_id=$1 and id=$2`,
+          [site.id, issue.id, JSON.stringify({ ...f, sources })],
+        )
+        break
+      }
       case 'follow': {
         allowed(canFollow(user.role))
         const r = record(await workspace(ctx), input.id)
@@ -337,12 +366,14 @@ export async function execute(
       case 'upload': {
         allowed(canUploadDocuments(user))
         const { code, rev, title, type, discipline, file } = input
-        const { bytes, pages } = await checkedPdf(file)
+        const { bytes, pages, index } = await checkedPdf(file)
+        const revisionId = crypto.randomUUID()
         await addDocument(
           ctx,
-          { id: crypto.randomUUID(), code, rev, title, type, discipline, pages, current: true },
+          { id: revisionId, code, rev, title, type, discipline, pages, current: true },
           bytes,
         )
+        if (index && (demo() || accounts())) await storeIndex(q, site.id, revisionId, hash(bytes), index)
         break
       }
       case 'create':
@@ -439,6 +470,8 @@ export async function execute(
     }
     return { ...(await workspace(ctx)), ...extra }
   })
+  if (input.action === 'sign') signatureMailer()?.wake()
+  return result
 }
 
 export async function download(session: Session, kind: 'doc' | 'rdi' | 'preview' | 'follow', id: string) {
@@ -484,10 +517,8 @@ async function checkedPdf(file: File) {
       422,
     )
   })
-  // Calienta el índice local sin impedir la carga de documentos escaneados.
-  await indexPdf(bytes).catch(() => [])
-
-  return { bytes, pages: info.pages }
+  const index = await prepareIndex(bytes, info.pages).catch(() => undefined)
+  return { bytes, pages: info.pages, index }
 }
 
 async function manageDocument(
@@ -557,13 +588,15 @@ async function manageDocument(
       await q('update rdif.revisions set code=$3 where site_id=$1 and code=$2', [site.id, doc.code, code])
     }
     if (file) {
-      const { bytes, pages } = await checkedPdf(file)
+      const { bytes, pages, index } = await checkedPdf(file)
+      const revisionId = crypto.randomUUID()
       await remove()
       await addDocument(
         ctx,
-        { id: crypto.randomUUID(), code, rev, title, type, discipline, pages, current: doc.current },
+        { id: revisionId, code, rev, title, type, discipline, pages, current: doc.current },
         bytes,
       )
+      if (index && (demo() || accounts())) await storeIndex(q, site.id, revisionId, hash(bytes), index)
     } else {
       await q('update rdif.revisions set rev=$3,title=$4,type=$5,discipline=$6 where site_id=$1 and id=$2', [
         ...key,

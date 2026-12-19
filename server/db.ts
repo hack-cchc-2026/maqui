@@ -5,6 +5,8 @@ import type { PGlite, Transaction } from '@electric-sql/pglite'
 import type { SupabaseClient } from '@supabase/supabase-js'
 import postgres from 'postgres'
 import { allowed, ensure, type Command } from './input'
+import { mailSettings, resendSender } from './signature-email'
+import { startNotices } from './signature-notices'
 import { displayRevision } from '../lib/revision'
 import type { Site, Member, Doc, Account } from '../lib/types'
 
@@ -26,7 +28,12 @@ export const demo = () => process.env.RDIF_MODE === 'demo'
 export const accounts = () => process.env.RDIF_MODE === 'account'
 export const examples = () => demo() && process.env.RDIF_TEST_FIXTURES === '1'
 export const hash = (bytes: string | Uint8Array) => createHash('sha256').update(bytes).digest('hex')
-const roots = globalThis as typeof globalThis & { rdifLocal?: Promise<PGlite>; rdifPool?: postgres.Sql }
+const roots = globalThis as typeof globalThis & {
+  rdifLocal?: Promise<PGlite>
+  rdifPool?: postgres.Sql
+  rdifNotices?: ReturnType<typeof startNotices>
+}
+export const signatureMailer = () => roots.rdifNotices
 export const localQuery =
   (tx: Transaction): Query =>
   async <T>(sql: string, params?: Parameters<Query>[1]) =>
@@ -58,6 +65,16 @@ async function initLocal() {
     }
     await db.exec(await readFile(join(process.cwd(), 'migrations', '004_templates.sql'), 'utf8'))
     await db.exec(await readFile(join(process.cwd(), 'migrations', '005_document_pages.sql'), 'utf8'))
+    await db.exec(await readFile(join(process.cwd(), 'migrations', '007_local_document_index.sql'), 'utf8'))
+    if (accounts()) {
+      await db.exec(await readFile(join(process.cwd(), 'migrations', '008_signature_notices.sql'), 'utf8'))
+      const mail = mailSettings()
+      if (mail)
+        roots.rdifNotices = startNotices(
+          (fn) => db.transaction((tx) => fn(localQuery(tx))),
+          resendSender(mail),
+        )
+    }
     return db
   } catch (e) {
     await db.close()
@@ -66,6 +83,8 @@ async function initLocal() {
 }
 export async function closeLocal() {
   const instance = await roots.rdifLocal
+  roots.rdifNotices?.stop()
+  delete roots.rdifNotices
   if (instance) await instance.close()
   delete roots.rdifLocal
 }

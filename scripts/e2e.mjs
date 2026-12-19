@@ -69,8 +69,11 @@ async function main() {
   await waitAnalysis()
   elapsed.analysisMs = Date.now() - at
   assert.equal(await ui.field('Asunto').count(), 0)
-  await ui.click('Crear RDI')
-  if (!offline) await ui.click('Revisar borrador')
+  if (offline) await kit.createOpeningDraft(p)
+  else {
+    await ui.click('Crear RDI')
+    await ui.click('Revisar borrador')
+  }
   const subject = ui.field('Asunto')
   await subject.waitFor()
   elapsed.editorMs = Date.now() - at
@@ -108,15 +111,22 @@ async function main() {
   await canvas()
   await capture('04-descarte', false)
   await ui.click('Cerrar')
-  if (offline) {
-    await ui.click('Revisar propuesta')
-    await ui.click('Aceptar propuesta')
-    await p.locator('dialog').waitFor({ state: 'hidden' })
-  }
-  elapsed.acceptedMs = Date.now() - at
+  assert.equal(await p.locator('.findings > button.primary').count(), 0)
+  elapsed.reviewedMs = Date.now() - at
   assert.equal(await subject.inputValue(), 'Coordinación de vano V-01')
   await ui.sign()
   await handoff('OFFICE')
+  if (offline) {
+    assert.equal(await subject.isEditable(), false)
+    await ui.click('Editar')
+    assert.equal(await subject.isEditable(), true)
+    await subject.fill('Coordinación del ancho libre del vano V-01')
+    await ui.click('Guardar cambios')
+    await ui.see('Cambios guardados')
+    await ui.click('Versiones')
+    await p.locator('dialog del').filter({ hasText: 'Coordinación de vano V-01' }).waitFor()
+    await ui.click('Cerrar')
+  }
   await ui.sign()
   await handoff('ADMIN')
   await ui.click('Editar')
@@ -147,7 +157,7 @@ async function main() {
   const issued = proof.rdis.find((d) => d.folio === folio)
   assert.deepEqual(
     issued.signatures.map((s) => s.version),
-    [2, 2, 3],
+    offline ? [3, 4, 5] : [2, 2, 3],
   )
   assert(!issued.content.sources.some((s) => s.code === 'A-107'))
   if (!cloud) {
@@ -224,6 +234,7 @@ async function main() {
   await ui.field('Asunto').fill('Prueba móvil')
   await ui.click('Evidencias')
   await waitAnalysis()
+  assert.equal(await p.locator('.findings > button.primary').count(), 0)
   await ui.click('Borrador')
   assert.equal(await ui.field('Asunto').inputValue(), 'Prueba móvil')
   await capture('10-editor-movil')

@@ -25,7 +25,8 @@ import {
 import type { PDFDocumentProxy, PDFDocumentLoadingTask, RenderTask } from 'pdfjs-dist'
 import type { Raster } from '../lib/raster'
 import { requestPage, paintRaster } from './raster'
-import type { Crop, Rect } from '@/lib/types'
+import { validRect } from '@/lib/evidence'
+import type { Crop, Rect, Source } from '@/lib/types'
 import styles from './Viewer.module.css'
 
 export type ViewerItem = {
@@ -37,9 +38,12 @@ export type ViewerItem = {
   marks?: Rect[]
   docId?: string
   criterion?: string
+  source?: Source
+  sourceIndex?: number
 }
-type CropHandler = (crop: Crop) => void
-type Props = { items: ViewerItem[]; onCrop?: CropHandler }
+type CropHandler = (crop: Crop, index: number) => void
+type CropControls = { onCrop?: CropHandler; saving?: boolean }
+type Props = { items: ViewerItem[] } & CropControls
 type Point = [number, number]
 const clamp = (n: number, min = 0, max = 1) => Math.max(min, Math.min(max, n))
 
@@ -65,18 +69,20 @@ function Sheet({
   item,
   page,
   onCrop,
+  saving,
   fail,
 }: {
   doc: PDFDocumentProxy | Raster
   item: ViewerItem
   page: number
-  onCrop?: CropHandler
   fail: () => void
-}) {
+} & CropControls) {
   const canvas = useRef<HTMLCanvasElement>(null)
   const scroller = useRef<HTMLDivElement>(null)
   const surface = useRef<HTMLDivElement>(null)
-  const drag = useRef<Point | null>(null)
+  const drag = useRef<{ id: number; start: Point; origin: Point; touch: boolean } | null>(null)
+  const [corner, setCorner] = useState<Point>()
+  const [preview, setPreview] = useState<Rect>()
   const [zoom, setZoom] = useState(100)
   const [show, setShow] = useState(true)
   const [ready, setReady] = useState(false)
@@ -84,7 +90,9 @@ function Sheet({
   const [manual, setManual] = useState<Rect>()
   const cited = item.page === page ? item.rect : undefined
   const area = manual ?? cited
-  const valid = manual && manual[2] >= 0.005 && manual[3] >= 0.005
+  const selection = preview ?? manual
+  const saveable = !!onCrop && item.sourceIndex !== undefined && item.page === page
+  const valid = manual && validRect(manual) && !preview && !corner
   useEffect(() => {
     const controller = new AbortController()
     let cancelled = false
@@ -120,8 +128,12 @@ function Sheet({
     const panel = scroller.current!
     const paper = surface.current!
     const [x, y] = center ?? [
-      (panel.scrollLeft + panel.clientWidth / 2) / paper.clientWidth,
-      (panel.scrollTop + panel.clientHeight / 2) / paper.clientHeight,
+      paper.clientWidth <= panel.clientWidth
+        ? 0.5
+        : (panel.scrollLeft + panel.clientWidth / 2) / paper.clientWidth,
+      paper.clientHeight <= panel.clientHeight
+        ? 0.5
+        : (panel.scrollTop + panel.clientHeight / 2) / paper.clientHeight,
     ]
     setZoom(to)
     requestAnimationFrame(() => {
@@ -142,32 +154,99 @@ function Sheet({
     })
     return () => cancelAnimationFrame(frame)
   }, [ready, item.focusDetail, cited])
-  function toggleCrop() {
+  // A landscape phone can be much shorter than the width-fitted drawing.
+  // On rotation, keep the selected region in view, without changing its PDF coordinates.
+  const refit = useEffectEvent(() => {
+    if (!scroller.current || !surface.current || drag.current) return
+    const selected = manual ?? (item.focusDetail ? cited : undefined)
+    if (selected) fitRegion(selected)
+    else if (pick && zoom <= 100) fitRegion([0, 0, 1, 1])
+  })
+  useEffect(() => {
+    const panel = scroller.current
+    if (!ready || !panel) return
+    let width = panel.clientWidth
+    let frame = 0
+    const observer = new ResizeObserver(() => {
+      if (width === panel.clientWidth) return
+      width = panel.clientWidth
+      cancelAnimationFrame(frame)
+      frame = requestAnimationFrame(() => refit())
+    })
+    observer.observe(panel)
+    return () => {
+      observer.disconnect()
+      cancelAnimationFrame(frame)
+    }
+  }, [ready])
+  // Keep a quick drag from being treated as a fling that consumes the next tap.
+  useEffect(() => {
+    const paper = surface.current
+    if (!pick || !paper) return
+    function preventFling(e: TouchEvent) {
+      if (drag.current && e.cancelable) e.preventDefault()
+    }
+    paper.addEventListener('touchmove', preventFling, { passive: false })
+    return () => paper.removeEventListener('touchmove', preventFling)
+  }, [pick])
+
+  function cancelGesture() {
     drag.current = null
+    setPreview(undefined)
+    setCorner(undefined)
+  }
+  function toggleCrop() {
+    cancelGesture()
     setPick(!pick)
     setManual(undefined)
     setShow(true)
-    if (!pick) surface.current?.focus({ preventScroll: true })
+    if (!pick) {
+      surface.current?.focus({ preventScroll: true })
+      if (zoom === 100 && !item.focusDetail && window.innerHeight <= 500)
+        requestAnimationFrame(() => {
+          if (scroller.current && surface.current) fitRegion([0, 0, 1, 1])
+        })
+    }
   }
   function pointerDown(e: PointerEvent<HTMLDivElement>) {
-    if (!pick || !e.isPrimary || e.button !== 0) return
+    if (!pick || !e.isPrimary || e.button !== 0 || saving || drag.current) return
     e.currentTarget.setPointerCapture(e.pointerId)
-    drag.current = spot(e)
-    setManual(undefined)
+    drag.current = {
+      id: e.pointerId,
+      start: spot(e),
+      origin: [e.clientX, e.clientY],
+      touch: e.pointerType === 'touch',
+    }
+  }
+  function moved(e: PointerEvent<HTMLDivElement>, d: NonNullable<typeof drag.current>) {
+    return Math.hypot(e.clientX - d.origin[0], e.clientY - d.origin[1]) >= (d.touch ? 7 : 3)
   }
   function pointerMove(e: PointerEvent<HTMLDivElement>) {
-    if (!drag.current || !e.isPrimary) return
-    setManual(between(drag.current, spot(e)))
+    const d = drag.current
+    if (!d || d.id !== e.pointerId || !moved(e, d)) return
+    setPreview(between(d.start, spot(e)))
   }
   function pointerUp(e: PointerEvent<HTMLDivElement>) {
-    if (!drag.current || !e.isPrimary) return
-    const region = between(drag.current, spot(e))
-    setManual(region[2] >= 0.005 && region[3] >= 0.005 ? region : undefined)
+    const d = drag.current
+    if (!d || d.id !== e.pointerId) return
     drag.current = null
+    setPreview(undefined)
+    const drawn = moved(e, d)
+    if (!drawn && !corner) {
+      if (!manual) setCorner(d.start)
+      return
+    }
+    const region = between(drawn ? d.start : (corner ?? d.start), spot(e))
+    setCorner(undefined)
+    if (validRect(region)) setManual(region)
+  }
+  function interrupted(e: PointerEvent<HTMLDivElement>) {
+    if (drag.current?.id === e.pointerId) cancelGesture()
   }
   function keyboard(e: KeyboardEvent<HTMLDivElement>) {
     if (!pick || !['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight'].includes(e.key)) return
     e.preventDefault()
+    cancelGesture()
     const dx = e.key === 'ArrowRight' ? 0.02 : e.key === 'ArrowLeft' ? -0.02 : 0
     const dy = e.key === 'ArrowDown' ? 0.02 : e.key === 'ArrowUp' ? -0.02 : 0
     const [x, y, w, h] = manual ?? cited ?? [0.25, 0.3, 0.5, 0.4]
@@ -182,17 +261,17 @@ function Sheet({
     const paper = surface.current!
     const fitWidth = 100 / w
     const fitHeight = (zoom * panel.clientHeight) / (h * paper.clientHeight)
-    scale(clamp(Math.round(Math.min(fitWidth, fitHeight) * 0.9), 100, 500), [x + w / 2, y + h / 2])
+    scale(clamp(Math.round(Math.min(fitWidth, fitHeight) * 0.9), 25, 500), [x + w / 2, y + h / 2])
   }
   return (
     <>
-      <div className={styles.tools}>
+      <div className={styles.tools} data-cropping={pick || !!manual}>
         <button
           type="button"
           aria-label="Alejar"
           title="Alejar"
-          disabled={!ready || zoom === 75}
-          onClick={() => scale(Math.max(75, zoom - 25))}
+          disabled={!ready || zoom <= 25}
+          onClick={() => scale(Math.max(25, zoom - 25))}
         >
           <Minus />
         </button>
@@ -237,12 +316,12 @@ function Sheet({
             {show ? <EyeOff /> : <Eye />}
           </button>
         )}
-        {item.docId && (
+        {item.docId && (!item.source || saveable) && (
           <button
             type="button"
             aria-label={pick ? 'Cancelar recorte' : 'Recortar zona'}
             title={pick ? 'Cancelar recorte' : 'Recortar zona'}
-            disabled={!ready}
+            disabled={!ready || saving}
             aria-pressed={pick}
             onClick={toggleCrop}
           >
@@ -286,10 +365,8 @@ function Sheet({
           onPointerMove={pointerMove}
           onPointerUp={pointerUp}
           onKeyDown={keyboard}
-          onPointerCancel={() => {
-            drag.current = null
-            setManual(undefined)
-          }}
+          onPointerCancel={interrupted}
+          onLostPointerCapture={interrupted}
         >
           <canvas ref={canvas} aria-label={item.label + ', página ' + page} />
           {'image' in doc && doc.detail && cited && (
@@ -307,10 +384,10 @@ function Sheet({
               }}
             />
           )}
-          {show && cited && !manual && <Mark area={cited} />}
+          {show && cited && !selection && <Mark area={cited} />}
           {show &&
             cited &&
-            !manual &&
+            !selection &&
             item.marks?.map(([x, y, w, h], i) => (
               <div
                 key={i}
@@ -324,50 +401,50 @@ function Sheet({
                 }}
               />
             ))}
-          {show && manual && <Mark area={manual} human />}
+          {show && selection && <Mark area={selection} human />}
+          {corner && !preview && (
+            <span
+              aria-hidden
+              className={styles.corner}
+              style={{ left: corner[0] * 100 + '%', top: corner[1] * 100 + '%' }}
+            />
+          )}
         </div>
       </div>
-      {(pick || valid) && (
+      {(pick || manual) && (
         <div className={styles.instructions}>
           {valid ? (
             <>
-              <strong>Selección manual</strong>
-              <div>
-                {pick ? (
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setPick(false)
-                      fitRegion(manual)
-                    }}
-                  >
-                    Ampliar
-                  </button>
-                ) : (
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setManual(undefined)
-                      scale(100, [0.5, 0])
-                    }}
-                  >
-                    Quitar
-                  </button>
-                )}
-                {onCrop && item.docId && (
-                  <button
-                    type="button"
-                    className={styles.use}
-                    onClick={() => onCrop({ docId: item.docId!, page, rect: manual })}
-                  >
-                    Usar recorte
-                  </button>
-                )}
-              </div>
+              <button
+                type="button"
+                disabled={saving}
+                onClick={() => {
+                  if (pick) {
+                    setPick(false)
+                    fitRegion(manual)
+                  } else {
+                    setManual(undefined)
+                    scale(100, [0.5, 0])
+                  }
+                }}
+              >
+                {pick ? 'Ampliar' : 'Quitar'}
+              </button>
+              {saveable && (
+                <button
+                  type="button"
+                  className={styles.use}
+                  disabled={saving}
+                  onClick={() => onCrop({ docId: item.docId!, page, rect: manual }, item.sourceIndex!)}
+                >
+                  {saving ? 'Guardando…' : 'Guardar recorte'}
+                </button>
+              )}
             </>
           ) : (
-            <span>
-              Arrastra para seleccionar. Usa flechas para mover y Mayús + flechas para ajustar el tamaño.
+            <span role="status">
+              {corner ? 'Toca la esquina opuesta.' : 'Arrastra o toca dos esquinas opuestas.'}
+              <span className={styles.keys}> Flechas para mover, Mayús + flechas para ajustar.</span>
             </span>
           )}
         </div>
@@ -376,7 +453,7 @@ function Sheet({
   )
 }
 
-function Pane({ item, onCrop }: { item: ViewerItem; onCrop?: CropHandler }) {
+function Pane({ item, onCrop, saving }: { item: ViewerItem } & CropControls) {
   const [doc, setDoc] = useState<PDFDocumentProxy | Raster>()
   const [page, setPage] = useState(item.page)
   const [error, setError] = useState('')
@@ -494,7 +571,7 @@ function Pane({ item, onCrop }: { item: ViewerItem; onCrop?: CropHandler }) {
           </a>
         </div>
       ) : doc ? (
-        <Sheet key={page} doc={doc} item={item} page={page} onCrop={onCrop} fail={fail} />
+        <Sheet key={page} doc={doc} item={item} page={page} onCrop={onCrop} saving={saving} fail={fail} />
       ) : (
         <p className={styles.note} role="status">
           Abriendo PDF…
@@ -504,18 +581,21 @@ function Pane({ item, onCrop }: { item: ViewerItem; onCrop?: CropHandler }) {
   )
 }
 
-export default function Viewer({ items, onCrop }: Props) {
+export default function Viewer({ items, onCrop, saving }: Props) {
   const [active, setActive] = useState(0)
   const root = useRef<HTMLDivElement>(null)
   const [wide, setWide] = useState(false)
+  const [visited, visit] = useState([0])
   useEffect(() => {
     if (items.length < 2) return
-    const observer = new ResizeObserver(([entry]) => setWide(entry.contentRect.width > 660))
+    const observer = new ResizeObserver(([entry]) =>
+      setWide(entry.contentRect.width > 660 && entry.contentRect.height > 420),
+    )
     observer.observe(root.current!)
     return () => observer.disconnect()
   }, [items.length])
   return (
-    <div className={styles.viewer} ref={root}>
+    <div className={styles.viewer} ref={root} data-split={wide} aria-busy={saving}>
       {items.length > 1 && (
         <div className={styles.tabs}>
           {items.map((item, i) => (
@@ -523,7 +603,11 @@ export default function Viewer({ items, onCrop }: Props) {
               type="button"
               key={item.url + '#' + i}
               aria-pressed={i === active}
-              onClick={() => setActive(i)}
+              disabled={saving}
+              onClick={() => {
+                setActive(i)
+                visit((prev) => (prev.includes(i) ? prev : [...prev, i]))
+              }}
             >
               {item.label}
             </button>
@@ -538,7 +622,7 @@ export default function Viewer({ items, onCrop }: Props) {
             aria-label={item.label}
             data-hidden={items.length > 1 && active !== i}
           >
-            {(wide || active === i) && <Pane item={item} onCrop={onCrop} />}
+            {(wide || visited.includes(i)) && <Pane item={item} onCrop={onCrop} saving={saving} />}
           </section>
         ))}
       </div>

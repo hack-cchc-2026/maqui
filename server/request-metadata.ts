@@ -66,6 +66,7 @@ export async function requestMetadata(
         .filter(
           (s) =>
             s.kind === 'used' &&
+            !s.precedence &&
             s.docId === doc.id &&
             s.code === doc.code &&
             s.rev === doc.rev &&

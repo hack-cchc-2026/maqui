@@ -22,6 +22,19 @@ export function retainImpact(text: string, summary: string) {
   return [summary, ...extra].filter(Boolean).join('\n')
 }
 
+// A pending work item is not a pending purchase. Do not invent an order
+// from an observation about a site inspection. Ask for a bounded correction.
+export function changedPendingActivity(text: string, draft: string) {
+  const original = fold(text)
+  return (
+    /\bpartida\s+(?:(?:esta|quedo|sigue)\s+)?pendiente\b/.test(original) &&
+    !/\b(?:pedidos?|orden de compra|encargo)\b/.test(original) &&
+    /\b(?:pedido\s+(?:(?:esta|quedo|sigue|se mantiene)\s+)?(?:pendiente|detenido|en espera|en pausa)|(?:pendiente|detenido|en espera|en pausa) (?:el |del )?pedido)\b/.test(
+      fold(draft),
+    )
+  )
+}
+
 // A common thickness can stay in the evidence table. Only remove an
 // independent, explicitly labelled clause, never part of a profile or code.
 export function conciseQuestion(question: string, contrast: Contrast) {
@@ -38,4 +51,35 @@ export function conciseQuestion(question: string, contrast: Contrast) {
     matchingScalar(common.primera, prefix ?? suffix) ? '' : full,
   )
   return trimmed.includes('¿') && trimmed.length >= 20 ? trimmed : question
+}
+
+// Scope a simple receipt check to what two literal documentary readings
+// establish. Never erase a reported conflicting measurement or a qualifier.
+export function receiptAgreement(text: string, contrast: Contrast, values: (string | undefined)[]) {
+  const input = fold(text)
+  if (
+    !/\b(?:recepcion|recibi(?:mos)?|recibido|llego|llegaron)\b/.test(input) ||
+    !/\bpartida (?:quedo )?pendiente de (?:revisar|revision)\b/.test(input) ||
+    /\b(?:minimo|maximo|tolerancia|medimos|medido|medicion|despacho|pedido|detenid[ao]|paralizad[ao]|en pausa)\b/.test(
+      input,
+    ) ||
+    !contrast.allMatch ||
+    contrast.detalle.length !== 1 ||
+    values.length !== 2
+  )
+    return
+  const row = contrast.detalle[0]
+  if (
+    row.kind !== 'espesor' ||
+    row.estado !== 'igual' ||
+    !values.every((v) => v && matchingScalar(row.primera, v))
+  )
+    return
+  const observed = input.match(/\d+(?:[.,]\d+)?\s*(?:mm|cm|m)\b/g)
+  if (observed?.length !== 1 || !matchingScalar(row.primera, observed[0])) return
+  return (
+    'Se informó una duda sobre el espesor en la recepción y la partida quedó pendiente de revisión. Los dos antecedentes consultados indican un espesor de ' +
+    row.primera +
+    '. Esta coincidencia documental no acredita la conformidad del material recibido.'
+  )
 }

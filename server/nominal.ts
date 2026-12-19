@@ -8,13 +8,34 @@ const kinds = {
   diametro: /\bdiametros?\b|[ø⌀]/,
   material: /\b(?:material(?:es)?|materialidad)\b/,
   grado: /\b(?:grado|resistencia)\b/,
-  codigo: /\b(?:codigo|codificacion|referencia comercial)\b/,
+  codigo: /\b(?:codigos?|codificacion|referencia comercial)\b/,
   ancho: /\banchos?\b/,
   alto: /\b(?:altos?|alturas?)\b/,
 }
 type Kind = keyof typeof kinds
 const dimensions = new Set<Kind>(['espesor', 'diametro', 'ancho', 'alto'])
 const categories = (s: string) => (Object.keys(kinds) as Kind[]).filter((k) => kinds[k].test(fold(s)))
+// Only propose the combined operation for one unambiguous product property.
+// The tool can still request explicit attributes if the views are more complex.
+export function simpleProperty(observation: string) {
+  const kinds = categories(observation)
+  if (
+    kinds.length !== 1 ||
+    /\b(?:perfil|capas|composicion|longitud|pendiente|separacion|tolerancia|minim[oa]|maxim[oa]|ejes?|cotas?|tramos?)s?\b/.test(
+      fold(observation).replace(/\bpartida pendiente de (?:revisar|revision)\b/g, 'partida'),
+    )
+  )
+    return
+  const kind = kinds[0]
+  if (kind === 'codigo' || kind === 'espesor') return kind
+}
+
+export function literalProperty(kind: 'codigo' | 'espesor', value: string | null) {
+  if (!value) return
+  const text = value.trim()
+  const exact = kind === 'codigo' ? /^(?=.*\d)[\w./-]{1,32}$/ : /^\d+(?:[.,]\d+)?\s*(?:mm|cm|m)$/i
+  return exact.test(text) ? text : undefined
+}
 const missing =
   /^(?:[-—–?]|n\/?a|s\/?i|no (?:se )?(?:indica|indicado|consta|especifica|especificado|aplica|visible|legible)|sin (?:datos?|informacion|indicar)|ilegible)\.?$/
 

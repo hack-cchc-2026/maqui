@@ -26,7 +26,9 @@ export type Source = {
   rev: string
   page: number
   rect?: Rect
+  manualRect?: Rect // Encuadre humano, independiente de la región y marcas de Luna.
   attached?: true
+  precedence?: true
   marks?: Rect[] // relativas al recorte, sin alterar el PDF original
   kind: 'used' | 'consulted' | 'discarded'
   note: string
@@ -34,7 +36,9 @@ export type Source = {
   criterion?: string
 }
 export type Topic = { text: string; element: string; location: string; disciplines: string; subject: string }
+export type ReasoningEffort = 'high' | 'medium'
 export type LunaCall = {
+  effort?: ReasoningEffort
   durationMs?: number
   stage: 'context' | 'research' | 'verification'
   status?: number
@@ -45,7 +49,7 @@ export type LunaCall = {
   reasoning?: number
 }
 export type LunaUsage = {
-  effort: 'high'
+  effort: 'high' | 'mixed'
   calls: LunaCall[]
   complete: boolean
   input: number
@@ -60,7 +64,6 @@ export type Finding = {
   attemptId?: string
   subject?: string
   verified?: boolean
-  planDisciplines?: string
   heightChecked?: true
   outcome: 'clear' | 'missing' | 'similar' | 'new' | 'review'
   summary: string
@@ -129,7 +132,15 @@ export type Workspace = {
   rdis: Rdi[]
 }
 export type Sample = { doc: Doc; bytes: Uint8Array }
+export type IndexedPage = {
+  page: number
+  text: string
+  ocr?: boolean
+  terms: { items: string[]; elements: string[]; properties: string[]; forum: boolean }
+}
 export type Investigation = {
+  loadIndex?: (ids: string[]) => Promise<Map<string, IndexedPage[]>>
+
   report?: (activity: string) => void
   issue: Issue
   docs: Doc[]
@@ -142,9 +153,14 @@ export function canUploadDocuments(member: Member) {
   return member.role === 'admin' || (member.canUpload ?? member.role === 'office')
 }
 
-/** Las solicitudes de Administración se preparan en Oficina antes de la firma final. */
+/** Oficina trabaja sobre una derivación administrativa o una firma de Terreno de la ronda actual. */
 export function officePrepares(r: Rdi) {
-  return r.author.role === 'admin' && r.state === 'office'
+  if (r.state !== 'office') return false
+  if (r.author.role === 'admin') return true
+  // La firma sigue en la versión recibida aunque Oficina guarde varias correcciones.
+  return (
+    r.author.role === 'field' && r.signatures.some((s) => s.by.role === 'field' && s.by.id === r.author.id)
+  )
 }
 
 export function needsReferral(r: Rdi) {

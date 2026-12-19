@@ -3,6 +3,8 @@ import { test } from 'node:test'
 import { PDFDocument, PDFName, degrees, rgb } from 'pdf-lib'
 import type { Template } from '../lib/template'
 import type { Rdi } from '../lib/types'
+import { command } from '../server/input'
+import { advance } from '../server/workflow'
 import { inspectPdf } from '../server/pdf'
 import { renderCorporate, validateTemplatePdf } from '../server/template-pdf'
 
@@ -96,10 +98,51 @@ test('La carátula emitida conserva folio, referencias y firmas aunque no haya c
     state: 'issued',
     issuedAt: at,
     folio: 'RDI-213',
+    content: {
+      ...rdi.content,
+      sources: [
+        ...rdi.content.sources,
+        {
+          docId: 'b',
+          code: 'BAG',
+          rev: '1',
+          kind: 'used',
+          page: 9,
+          precedence: true,
+          note: 'Los planos prevalecen sobre las especificaciones.',
+        },
+      ],
+    },
     signatures: [{ at, by: rdi.author, action: 'Firma', version: 1 }],
   }
+  const current = { ...rdi, content: issued.content }
+  const issue = { ...current.content, id: current.issueId, authorId: current.author.id }
+  const edit = (sources: Rdi['content']['sources']) => {
+    const input = command.parse({
+      action: 'save',
+      userId: current.author.id,
+      siteId: site.id,
+      id: current.id,
+      version: 1,
+      state: 'draft',
+      content: { ...current.content, subject: 'Vano con ajuste', sources },
+    })
+    assert.ok(input.action === 'save')
+    return advance(current, current.author, input, issue)?.next
+  }
+  assert.equal(edit(issued.content.sources)?.content.sources.length, 2)
+  assert.throws(() => edit(rdi.content.sources), /prelación/)
+  assert.throws(
+    () => edit(issued.content.sources.map((s) => ({ ...s, note: 'Texto inventado' }))),
+    /verificados/,
+  )
+  assert.deepEqual(edit([])?.content.sources, [])
   const result = await renderCorporate(issued, site, template, await (await form()).save())
   const { text } = await inspectPdf(result, 1)
+  const standard = (await inspectPdf(result, 2)).text.replace(/\s+/g, ' ')
+  assert.match(standard, /NOTA DE PRELACIÓN DOCUMENTAL/)
+  assert.match(standard, /BAG Rev\. 1 pág\. 9/)
+  assert.doesNotMatch(text, /BAG/)
   assert.match(text, /RDI-213/)
   assert.match(text, /Ana Pérez/)
   assert.match(text, /A-102/)
@@ -111,9 +154,14 @@ test('La portada corporativa conserva el recorte en el anexo de la revisión cit
   const source = document.content.sources[0]
   source.attached = true
   source.rect = [0, 0, 1, 0.1]
+  source.marks = [[0, 0, 0.3, 0.2]]
+  source.manualRect = [0.1, 0.05, 0.6, 0.12]
   const bytes = await (await form()).save()
   const result = await renderCorporate(document, site, template, bytes, async (s) => {
-    assert.deepEqual(s, source)
+    assert.deepEqual(s.rect, source.manualRect)
+    assert.equal(s.marks, undefined)
+    assert.deepEqual(source.rect, [0, 0, 1, 0.1])
+    assert.equal(source.marks?.length, 1)
     return (await inspectPdf(bytes, 1, s.rect)).image
   })
   const pdf = await PDFDocument.load(result)

@@ -110,6 +110,53 @@ export async function harness(profile, { fixtures = false } = {}) {
     await p.goto(url)
     return p
   }
+  // Offline fixtures have no second reader. Seed the sample citations through
+  // the normal save endpoint, without flagging the simulated finding as verified.
+  async function createOpeningDraft(p) {
+    assert(profile === 'offline' && fixtures)
+    const endpoint = url + '/api/work'
+    const ui = controls(p)
+    const [response] = await Promise.all([
+      p.waitForResponse(
+        (res) =>
+          res.url() === endpoint &&
+          res.request().method() === 'POST' &&
+          res.request().postDataJSON().action === 'create',
+      ),
+      ui.click('Crear RDI'),
+    ])
+    const w = await response.json()
+    assert(w.mode === 'demo' && w.examples)
+    const r = w.rdis.find((item) => item.id === w.focus)
+    assert(r?.state === 'draft' && r.author.id === w.user.id)
+    await ui.field('Asunto').waitFor()
+    const f = w.issues.find((i) => i.id === r.issueId).finding
+    assert.equal(f.outcome, 'new')
+    const sources = f.sources.filter((s) => s.kind === 'used')
+    assert.deepEqual(sources.map((s) => s.code).sort(), ['A-103', 'E-203'])
+    const saved = await p.request.post(endpoint, {
+      headers: { Origin: url },
+      data: {
+        action: 'save',
+        userId: w.user.id,
+        siteId: w.site.id,
+        id: r.id,
+        state: r.state,
+        version: r.version,
+        content: {
+          ...r.content,
+          subject: 'Ancho del vano V-01',
+          question: f.question,
+          background: f.summary,
+          sources,
+        },
+      },
+    })
+    assert.equal(saved.status(), 200)
+    await ui.click('Actualizar')
+    await ui.see('Información actualizada')
+    assert.equal(await p.locator('textarea[name=question]').inputValue(), f.question)
+  }
   async function close() {
     await browser.close()
     await stop()
@@ -118,7 +165,7 @@ export async function harness(profile, { fixtures = false } = {}) {
     assert.deepEqual(errors, [])
   }
   console.log('Chromium', browser.version(), profile)
-  return { url, out, launch, stop, page, close }
+  return { url, out, launch, stop, page, close, createOpeningDraft }
 }
 export function controls(p) {
   const btn = (name) => p.getByRole('button', { name, exact: typeof name === 'string' })

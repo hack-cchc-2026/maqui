@@ -11,6 +11,7 @@ import assert from 'node:assert/strict'
 import { chromium } from 'playwright'
 const require = createRequire(import.meta.url)
 const users = new Map()
+const accounts = new Map()
 const refresh = new Map()
 let rotations = 0
 const server = createServer(async (req, res) => {
@@ -23,7 +24,7 @@ const server = createServer(async (req, res) => {
     const user = rotating
       ? refresh.get(data.refresh_token)
       : {
-          id: crypto.randomUUID(),
+          id: accounts.get(data.email) ?? crypto.randomUUID(),
           email: data.email,
           email_confirmed_at: new Date().toISOString(),
           user_metadata: { full_name: data.email.split('@')[0] },
@@ -34,6 +35,7 @@ const server = createServer(async (req, res) => {
       res.writeHead(400)
       return res.end(JSON.stringify({ message: 'Sesión revocada' }))
     }
+    accounts.set(user.email, user.id)
     if (rotating) {
       rotations++
       refresh.delete(data.refresh_token)
@@ -81,6 +83,7 @@ const app = spawn(
       PATH: process.env.PATH,
       HOME: process.env.HOME,
       RDIF_MODE: 'account',
+      RDIF_SIGNATURE_EMAIL: '0',
       RDIF_DATA_DIR: dir,
       RDIF_AI: 'demo',
       SUPABASE_URL: 'http://127.0.0.1:' + server.address().port,
@@ -103,11 +106,11 @@ try {
     await new Promise((resolve) => setTimeout(resolve, 200))
   }
   const btn = (page, name) => page.getByRole('button', { name, exact: true }).last()
-  async function login(n) {
+  async function login(n, link = url) {
     const context = await b.newContext()
     const page = await context.newPage()
     page.setDefaultTimeout(10000)
-    await page.goto(url)
+    await page.goto(link)
     await page.locator('input[name=email]').fill(n + '@example.org')
     await page.locator('input[name=password]').fill('only-for-local-test')
     await page.locator('button.primary').click()
@@ -139,7 +142,10 @@ try {
   await p.locator('dialog input[name=canUpload]').uncheck()
   await btn(p, 'Agregar miembro').click()
   await p.getByText(/Invitaciones pendientes/).waitFor()
-  const q = await login('bea')
+  const taskLink = url + '/?tareas=' + encodeURIComponent(cookies.find((c) => c.name === 'rdif-site').value)
+  const q = await login('bea', taskLink)
+  await q.getByRole('heading', { name: 'Mis tareas', exact: true }).waitFor({ timeout: 10000 })
+  assert.equal(q.url(), url + '/')
   await btn(q, 'Documentación').click()
   await q.getByText('Aún no hay documentos').waitFor()
   assert.equal(await q.getByRole('button', { name: 'Equipo' }).count(), 0)
@@ -160,6 +166,75 @@ try {
   await btn(q, 'Cargar documentos').click()
   await q.getByText(/Selecciona o arrastra/).waitFor()
   assert.equal(rotations, 1)
+  // Prepare a signed draft with the local provider. No notifications leave this test.
+  const work = async (page, data) => {
+    const res = await page.request.post(url + '/api/work', { headers: { Origin: url }, data })
+    assert.equal(res.status(), 200, data.action)
+    return res.json()
+  }
+  const admin = await (await p.request.get(url + '/api/work')).json()
+  await work(p, {
+    action: 'assignMember',
+    userId: admin.user.id,
+    siteId: admin.site.id,
+    email: 'cata@example.org',
+    role: 'field',
+  })
+  await r.reload()
+  await btn(r, 'Mi cuenta').waitFor()
+  const field = await (await r.request.get(url + '/api/work')).json()
+  const auth = { siteId: field.site.id, userId: field.user.id }
+  const split = await work(r, {
+    ...auth,
+    action: 'split',
+    text: 'Se debe confirmar la altura del muro.',
+    requestId: crypto.randomUUID(),
+  })
+  const draft = (await work(r, { ...auth, action: 'create', id: split.ids[0] })).rdis[0]
+  const ref = (r) => ({ id: r.id, state: r.state, version: r.version })
+  const subject = 'Altura del muro norte'
+  const saved = (
+    await work(r, {
+      ...auth,
+      ...ref(draft),
+      action: 'save',
+      content: { ...draft.content, subject: 'Altura del muro', question: '¿Qué altura corresponde?' },
+    })
+  ).rdis[0]
+  const received = (await work(r, { ...auth, ...ref(saved), action: 'sign' })).rdis[0]
+  assert.equal(received.state, 'office')
+  const officeLink = taskLink + '&rdi=' + received.id + '&v=' + received.version + '&etapa=office'
+  await q.setViewportSize({ width: 390, height: 844 })
+  await q.goto(officeLink)
+  await btn(q, 'Editar').click()
+  await q.locator('input[name=subject]').fill(subject)
+  await btn(q, 'Firmar RDI').click()
+  await q
+    .locator('dialog h3')
+    .filter({ hasText: subject + ' · v' + (received.version + 1) })
+    .waitFor()
+  const pending = (await (await q.request.get(url + '/api/work')).json()).rdis[0]
+  assert.equal(pending.state, 'office')
+  assert.deepEqual(pending.signatures, received.signatures)
+  await btn(q, 'Confirmar firma').click()
+  await q.locator('dialog').waitFor({ state: 'hidden' })
+  const signed = (await (await q.request.get(url + '/api/work')).json()).rdis[0]
+  assert.deepEqual(
+    signed.signatures.map((s) => [s.by.role, s.version]),
+    [
+      ['field', received.version],
+      ['office', received.version + 1],
+    ],
+  )
+  console.log('Edición móvil de Oficina y firmas por versión verificadas.')
+  assert.equal(signed.state, 'admin')
+  const link = taskLink + '&rdi=' + signed.id + '&v=' + signed.version + '&etapa=admin'
+  await q.goto(link)
+  await q
+    .getByRole('alert')
+    .getByText(/ya no está pendiente/)
+    .waitFor()
+  assert.equal(await btn(q, 'Firmar RDI').count(), 0)
   await btn(p, 'Cerrar').click()
   await btn(p, 'Mi cuenta').click()
   await btn(p, 'Cerrar sesión').click()
@@ -167,6 +242,31 @@ try {
   await p.reload()
   await p.locator('input[name=email]').waitFor()
   assert(!(await p.context().cookies(url + '/api/work')).some((c) => c.name === 'rdif-session'))
+  const reviewer = await login('ana', link)
+  await reviewer.setViewportSize({ width: 390, height: 844 })
+  const verifyEditor = async () => {
+    await btn(reviewer, 'Firmar RDI').waitFor()
+    assert.equal(await reviewer.locator('input[name=subject]').inputValue(), subject)
+    assert.equal(await reviewer.locator('dialog[open]').count(), 0)
+    assert.equal(reviewer.url(), url + '/')
+  }
+  await verifyEditor()
+  const second = await work(reviewer, { action: 'newSite', name: 'Obra B' })
+  assert.notEqual(second.site.id, auth.siteId)
+  await reviewer.setViewportSize({ width: 1366, height: 768 })
+  await reviewer.goto(link)
+  await verifyEditor()
+  const current = await (await reviewer.request.get(url + '/api/work')).json()
+  assert.equal(current.site.id, auth.siteId)
+  assert.equal(current.rdis[0].state, 'admin')
+  await work(reviewer, { action: 'sign', userId: current.user.id, siteId: current.site.id, ...ref(signed) })
+  await reviewer.goto(link)
+  await reviewer
+    .getByRole('alert')
+    .getByText(/ya no está pendiente/)
+    .waitFor()
+  assert.equal(await btn(reviewer, 'Firmar RDI').count(), 0)
+  console.log('Enlace de firma tras iniciar sesión, cambio de obra, rol y aviso ya atendido verificados.')
   console.log('Renovación, sesión compartida y cierre verificados.')
   console.log('Primer acceso, alta pendiente, permisos, espera y carga autorizada verificados.')
 } finally {

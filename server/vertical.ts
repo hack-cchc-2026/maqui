@@ -334,6 +334,20 @@ export function confirmedHeight(
   return supports(source, text)
 }
 
+// A sheet suffix is not a detail identifier. Keep explicit labels printed
+// within the inspected crop. Never infer a detail number from the title block.
+export function sheetReference(text: string, code: string, labels: Label[]) {
+  const match = /^[A-Z]{2,8}-([A-Z]{1,3}\d{1,4})$/i.exec(code)
+  if (!match) return text
+  const alias = match[1]
+  const detail = new RegExp('\\bdetalle\\s+' + alias + '\\b', 'i')
+  if (!detail.test(text) || detail.test(labels.map((l) => l.text).join(' '))) return text
+  const sameSheet = new RegExp(detail.source + '(?=\\s+de(?:l plano| la lámina)\\s+' + code + '\\b)', 'gi')
+  return text
+    .replace(sameSheet, 'detalle')
+    .replace(new RegExp(detail.source, 'gi'), 'detalle de la lámina ' + code)
+}
+
 // Reuse only literal readings bound to the two compared views. This happens
 // BEFORE independent verification, which can still reject the whole proposal.
 export function heightReferences(text: string, sources: Source[]) {

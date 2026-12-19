@@ -5,7 +5,7 @@ export function proposal(issue: Issue, data: Content, f: Finding) {
   return {
     ...data,
     element: issue.element || data.element,
-    disciplines: data.disciplines || (f.verified && f.planDisciplines) || issue.disciplines,
+    disciplines: data.disciplines || issue.disciplines,
     location: issue.location || data.location,
     text: issue.text,
     subject:

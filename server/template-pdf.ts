@@ -88,7 +88,7 @@ export async function renderCorporate(
     folio: r.folio || 'Vista previa',
     date: r.issuedAt ? date(r.issuedAt) : 'Sin emitir',
     sources: r.content.sources
-      .filter((s) => s.kind === 'used')
+      .filter((s) => s.kind === 'used' && !s.precedence)
       .map((s) => s.code + ' · Rev. ' + displayRevision(s.rev) + ' · Pág. ' + s.page)
       .join('\n'),
     signatures: r.signatures.map((s) => s.by.name + ' · v' + s.version + ' · ' + date(s.at)).join('\n'),

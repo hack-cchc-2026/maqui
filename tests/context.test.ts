@@ -3,6 +3,9 @@ import test from 'node:test'
 import { PDFDocument } from 'pdf-lib'
 import { contextQuestion, localScope, located, rememberAnswer } from '../server/context'
 import { investigate } from '../server/luna'
+import { retrieval } from '../server/retrieval'
+import { enrich, technicalTerms, answerMatch } from '../server/technical-index'
+import { simpleProperty } from '../server/nominal'
 import { split } from '../server/topics'
 
 test('Las alternativas deben estar en las fuentes y distinguir elementos completos', () => {
@@ -37,6 +40,51 @@ test('La consecuencia y la respuesta conservan una sola observación entre espec
 
 test('Una ambigüedad documental detiene la investigación antes de producir un borrador', async () => {
   process.env.OPENAI_API_KEY = 'test'
+  const terms = technicalTerms(
+    'Partida 4.3.2 Ventanas V-03 y V4 de aluminio, espesor 11 mm, interruptor 3/32.',
+  )
+  assert.deepEqual(terms.items, ['4.3.2'])
+  assert.ok(terms.elements.includes('v3') && terms.elements.includes('v4'))
+  assert.ok(['aluminio', '11mm', '3/32'].every((prop) => terms.properties.includes(prop)))
+  assert.equal(simpleProperty('La partida pendiente de revisar tiene otro espesor'), 'espesor')
+  const official = enrich({ page: 1, text: 'Preguntas y respuestas. Se rectifica la ventana V3 a 120 cm.' })
+  assert.equal(answerMatch(terms, official), true)
+  assert.equal(answerMatch(terms, enrich({ page: 1, text: 'Ventana V30, 11 mm.' })), false)
+  assert.equal(answerMatch(terms, enrich({ page: 1, text: 'Se rectifica el plazo de entrega.' })), false)
+  const doc = {
+    id: 'reply',
+    current: true,
+    type: 'Otro',
+    discipline: 'General',
+    title: 'Decreto',
+    code: 'ACL',
+    pages: 1,
+    rev: 'A',
+  }
+  const index = retrieval(
+    {
+      issue: { ...split('Ventana V3')[0], id: 'i', authorId: 'u' },
+      docs: [doc],
+      issued: [],
+      read: async () => assert.fail('No debe leer PDF para buscar en el índice'),
+      loadIndex: async (ids) => {
+        assert.deepEqual(ids, ['reply'])
+        return new Map([['reply', [official]]])
+      },
+    },
+    new Map([
+      ['x', doc],
+      ['old', { ...doc, id: 'old', current: false }],
+    ]),
+    new AbortController().signal,
+  )
+  const replies = await index.answers('Ventana V3')
+  assert.deepEqual(replies.matches, [{ doc, page: 1 }])
+  assert.deepEqual(
+    (await index.search(['x'], 'Ventana V3', 4, undefined, 'elementos')).map((h) => h.document),
+    ['x'],
+  )
+  assert.deepEqual(await index.indexed('old'), [])
   const pdf = await PDFDocument.create()
   pdf.addPage().drawText('Canal norte y canal sur')
   const bytes = await pdf.save()

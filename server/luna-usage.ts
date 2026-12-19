@@ -1,4 +1,4 @@
-import type { LunaUsage, LunaCall } from '../lib/types'
+import type { LunaUsage, LunaCall, ReasoningEffort } from '../lib/types'
 
 export const reasoning = { effort: 'high' } as const
 
@@ -11,8 +11,12 @@ function count(n: unknown): n is number {
 export class LunaUsageMeter {
   private readonly calls: LunaCall[] = []
 
-  async send(stage: LunaCall['stage'], send: () => Promise<Response>) {
-    const call: LunaCall = { stage }
+  async send(
+    stage: LunaCall['stage'],
+    send: () => Promise<Response>,
+    effort: ReasoningEffort = reasoning.effort,
+  ) {
+    const call: LunaCall = { stage, effort }
     this.calls.push(call)
     const start = performance.now()
     try {
@@ -48,7 +52,7 @@ export class LunaUsageMeter {
     const sum = (key: 'input' | 'output' | 'total' | 'cached' | 'reasoning') =>
       calls.reduce((n, call) => n + (call[key] ?? 0), 0)
     return {
-      effort: reasoning.effort,
+      effort: calls.some((c) => c.effort === 'medium') ? 'mixed' : reasoning.effort,
       calls,
       complete: calls.every(
         (c) => c.input !== undefined && c.output !== undefined && c.total === c.input + c.output,

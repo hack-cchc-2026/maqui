@@ -1,3 +1,4 @@
+import { precedenceNote } from '@/lib/precedence'
 import { displayRevision } from '../lib/revision'
 import { RequestForm, Attachments, FollowPanel, FollowInfo } from './RdiForm'
 import { describeForm } from '@/lib/rdi-form'
@@ -45,6 +46,45 @@ import {
   fileUrl,
 } from './common'
 
+export function PrecedenceNotice({ sources, show }: { sources: Source[]; show?: (items: Item[]) => void }) {
+  const note = precedenceNote(sources)
+  if (!note) return null
+  return (
+    <aside className={'notice warning ' + result.precedence} aria-label="Prelación documental">
+      <strong>
+        <CircleAlert aria-hidden="true" /> Revisar prelación documental
+      </strong>
+      <div>{note.guidance}</div>
+      <details>
+        <summary>{note.references}</summary>
+        {sources
+          .filter((s) => s.precedence)
+          .map((s) => {
+            const label = s.code + ' · Rev. ' + displayRevision(s.rev) + ' · pág. ' + s.page
+            return (
+              <div className={result.clause} key={s.docId + '-' + s.page}>
+                {show ? (
+                  <button
+                    type="button"
+                    className="link"
+                    onClick={() => show([sourceItem(s)])}
+                    aria-label={'Abrir ' + label}
+                  >
+                    {label} <ExternalLink aria-hidden="true" />
+                  </button>
+                ) : (
+                  <b>{label}</b>
+                )}
+                <div>{s.criterion}</div>
+                <blockquote>{s.note}</blockquote>
+              </div>
+            )
+          })}
+      </details>
+    </aside>
+  )
+}
+
 export function Sources({ sources, show }: { sources: Source[]; show: (items: Item[]) => void }) {
   const { used, discarded, ignored } = evidenceGroups(sources)
   const hasValues = used.some((s) => s.value)
@@ -79,7 +119,7 @@ export function Sources({ sources, show }: { sources: Source[]; show: (items: It
               )}
             </div>
             {used.map((s, i) => {
-              if (!s.attached || !s.rect) return null
+              if (!s.manualRect && (!s.attached || !s.rect)) return null
               const item = sourceItem(s)
               const caption = s.code + ' · Rev. ' + displayRevision(s.rev) + ' · pág. ' + s.page
               return (
@@ -93,7 +133,7 @@ export function Sources({ sources, show }: { sources: Source[]; show: (items: It
                   <span className={result.detailBar}>
                     <span>
                       <ScanSearch aria-hidden />
-                      Recorte del plano
+                      {s.manualRect ? 'Recorte manual' : 'Recorte del plano'}
                     </span>
                     <span>
                       Ampliar <Maximize2 aria-hidden />
@@ -104,8 +144,8 @@ export function Sources({ sources, show }: { sources: Source[]; show: (items: It
                     url={item.url}
                     pageNumber={s.page}
                     label={'Detalle de ' + caption}
-                    rect={s.rect}
-                    marks={s.marks}
+                    rect={item.rect}
+                    marks={item.marks}
                   />
                   <span className={result.detailFooter}>
                     <b>{s.code}</b> · Rev. {displayRevision(s.rev)} · pág. {s.page}
@@ -128,7 +168,7 @@ export function Sources({ sources, show }: { sources: Source[]; show: (items: It
                     <tr key={s.docId + ':' + s.page + ':' + i}>
                       <th scope="row">
                         <button className={'source used ' + result.open} onClick={() => show([item])}>
-                          {!s.attached && (
+                          {!s.attached && !s.manualRect && (
                             <PagePreview
                               className={result.thumb}
                               url={item.url}
@@ -238,6 +278,24 @@ function StageTimes({ timing }: { timing: NonNullable<Finding['timing']> }) {
   )
 }
 
+// Mobile evidence and draft tabs should use the same framing for the same reading.
+function displayedSources(sources: Source[], draft?: Source[]) {
+  if (!draft) return sources
+  return sources.map((s) =>
+    s.kind !== 'used'
+      ? s
+      : (draft.find(
+          (d) =>
+            d.docId === s.docId &&
+            d.page === s.page &&
+            d.note === s.note &&
+            d.value === s.value &&
+            d.criterion === s.criterion &&
+            d.precedence === s.precedence &&
+            JSON.stringify(d.rect) === JSON.stringify(s.rect),
+        ) ?? s),
+  )
+}
 export function Findings({
   issue,
   activity,
@@ -248,7 +306,7 @@ export function Findings({
   error,
   limit,
   match,
-  actions,
+  draftSources,
   createActions,
   readOnly = false,
 }: {
@@ -261,13 +319,14 @@ export function Findings({
   limit?: string
   error?: string
   match: (id: string) => void
-  actions?: ReactNode
+  draftSources?: Source[]
   createActions?: ReactNode
   readOnly?: boolean
 }) {
   const canRetry = limit !== 'catalog' && limit !== 'history'
   const reference = error?.match(/ Referencia (LUNA-[A-F0-9]{10})\.$/)
   const f = issue.finding
+  const displayed = f && displayedSources(f.sources, draftSources)
   const OutcomeIcon =
     f &&
     {
@@ -325,7 +384,6 @@ export function Findings({
           </div>
         </div>
       )}
-      {actions}
       {f && (busy || error) && (
         <p className="notice">
           Se muestra el último análisis guardado. Revisa la vigencia antes de continuar.
@@ -379,8 +437,9 @@ export function Findings({
               <b>Información pendiente</b> · {f.pending}
             </p>
           )}
+          <PrecedenceNotice sources={f.sources} show={show} />
           {createActions}
-          <Sources show={show} sources={f.sources} />
+          <Sources show={show} sources={displayed ?? f.sources} />
           {(f.actions.length > 0 || f.timing) && (
             <details>
               <summary>Actividad de la investigación</summary>
@@ -521,11 +580,15 @@ export function Editor({
   investigating: boolean
 }) {
   const used = w.issues.find((i) => i.id === r.issueId)?.finding?.sources.filter((s) => s.kind === 'used')
-  const repeated = used?.some((s) => s.attached) && JSON.stringify(used) === JSON.stringify(data.sources)
+  const repeated =
+    data.sources.some((s) => s.attached || s.manualRect) &&
+    used?.length === data.sources.length &&
+    displayedSources(used, data.sources).every((s, i) => s === data.sources[i])
   const me = task(r, w.user)
   const complete = r.state === 'issued' || r.state === 'closed'
   const admin = w.user.role === 'admin'
   const canChange = me && (admin || officePrepares(r) || ['draft', 'returned'].includes(r.state))
+  const fieldSignature = me && r.state === 'office' && r.signatures.find((s) => s.by.role === 'field')
   const forward = needsReferral(r) || (admin && r.author.role === 'admin' && dirty)
   const toOffice = admin && r.author.role === 'admin'
   const returned = r.events.findLast((e) => e.action === 'Devolución')
@@ -638,7 +701,10 @@ export function Editor({
           </div>
           {editable && (
             <small className="muted">
-              {dirty ? 'Cambios sin guardar' : 'Versión guardada'} · Los datos declarados requieren revisión.
+              {dirty ? 'Cambios sin guardar' : 'Versión guardada'} ·{' '}
+              {fieldSignature
+                ? `Al guardar cambios se crea otra versión. La firma de Terreno se conserva en la v${fieldSignature.version}.`
+                : 'Los datos declarados requieren revisión.'}
             </small>
           )}
           <div className={formCss.sub}>A · Solicitud de información</div>
@@ -659,6 +725,7 @@ export function Editor({
           {input('background', 4)}
           {data.sources.length ? (
             <>
+              <PrecedenceNotice sources={data.sources} show={show} />
               <Sources sources={data.sources} show={show} />
               {editable && (
                 <button className="link" onClick={() => change({ ...data, sources: [] })}>
@@ -777,12 +844,10 @@ export function Versions({ r }: { r: Rdi }) {
 export function Diff({
   before,
   after,
-  skip,
   onlyChanges = false,
 }: {
   before?: Content
   after: Content
-  skip?: (k: keyof Content) => void
   onlyChanges?: boolean
 }) {
   return (
@@ -800,7 +865,11 @@ export function Diff({
                       ' · pág. ' +
                       s.page +
                       ' ' +
-                      (s.value || s.note),
+                      (s.value || s.note) +
+                      (s.manualRect
+                        ? ' · Recorte manual ' +
+                          s.manualRect.map((n) => Number((n * 100).toFixed(2)) + '%').join(' / ')
+                        : ''),
                   )
                   .join('\n')
               : k === 'form'
@@ -812,11 +881,6 @@ export function Diff({
               <b>{k === 'sources' ? 'Fuentes' : k === 'form' ? 'Datos de emisión' : fields[k]}</b>
               {changed && <del>{render(before) || 'Sin información'}</del>}
               <span className={changed ? 'newText' : ''}>{render(after) || 'Sin información'}</span>
-              {skip && changed && (
-                <button className="link" onClick={() => skip(k)}>
-                  Mantener mi versión
-                </button>
-              )}
             </div>
           ) : null
         },

@@ -60,7 +60,7 @@ function checkDirectory(path) {
     fail('Ruta de datos ambigua. Operación cancelada.')
 }
 function acquire() {
-  if (!existsSync(root)) mkdirSync(root, { mode: 0o700 })
+  mkdirSync(root, { mode: 0o700, recursive: true })
   checkDirectory(root)
   try {
     writeFileSync(lock, String(process.pid), { flag: 'wx', mode: 0o600 })

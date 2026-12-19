@@ -17,7 +17,6 @@ test('La materia y la descripción no heredan la transcripción de un asunto gen
   const finding = {
     outcome: 'new' as const,
     verified: true,
-    planDisciplines: 'Estructuras',
     subject: 'Cerramiento exterior',
     summary: text + '\nLa observación informa una diferencia de altura.',
     question: '¿Qué altura corresponde?',
@@ -25,7 +24,7 @@ test('La materia y la descripción no heredan la transcripción de un asunto gen
     pending: '',
     sources: [],
   }
-  const result = proposal(issue, content, finding)
+  const result = proposal(issue, { ...content, disciplines: 'Estructuras' }, finding)
   assert.equal(result.disciplines, 'Estructuras')
   assert.equal(result.subject, finding.subject)
   assert.equal(result.background, 'Se observó una diferencia de altura.')

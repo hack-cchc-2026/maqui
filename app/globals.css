@@ -232,10 +232,6 @@ a.primary:hover {
   width: 16px;
   height: 16px;
 }
-.full {
-  width: 100%;
-  margin: 12px 0 0;
-}
 .splash {
   display: flex;
   gap: 30px;
@@ -1127,8 +1123,20 @@ dialog.wide {
 .wide .heading {
   margin-bottom: 9px;
 }
-.viewer {
-  height: calc(94dvh - 80px);
+.wide .modal:has(> .viewer) {
+  height: 94dvh;
+  display: flex;
+  flex-direction: column;
+}
+.wide .modal > .viewer {
+  flex: 1;
+  min-height: 0;
+}
+.wide .modal:has(> .viewer) > .notice {
+  flex-wrap: nowrap;
+  margin: 0 0 6px;
+  padding: 4px 8px;
+  gap: 6px;
 }
 .entry {
   display: flex;
@@ -1556,9 +1564,6 @@ dialog.wide {
 }
 .stage-times p {
   margin: 6px 0 0;
-}
-.findings > .primary.full {
-  margin: 0 0 12px;
 }
 header {
   position: sticky;

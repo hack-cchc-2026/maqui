@@ -303,3 +303,39 @@
     grid-template-columns: 100%;
   }
 }
+
+.precedence {
+  display: grid;
+  gap: 6px;
+  line-height: 1.5;
+}
+.precedence strong {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.precedence summary {
+  cursor: pointer;
+  padding-block: 10px;
+  font-weight: 600;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+.clause {
+  border-top: 1px solid #e6cdab;
+  padding-block: 8px;
+}
+.clause button {
+  min-height: 44px;
+  text-align: start;
+  white-space: normal;
+}
+.clause blockquote {
+  margin: 4px 0;
+  color: var(--ink);
+}
+@media (min-width: 936px) {
+  .repeated .precedence {
+    display: none;
+  }
+}

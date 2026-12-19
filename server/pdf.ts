@@ -1,3 +1,4 @@
+import { validRect } from '../lib/evidence'
 import { createHash } from 'node:crypto'
 import { spatialIndex, type Label } from './regions'
 import { MAX_DOCUMENT_PAGES } from '../lib/document-limits'
@@ -8,18 +9,6 @@ import type { Rect } from '../lib/types'
 
 export { samples, sampleReading } from './pdf-samples'
 export { renderRdi } from './pdf-emit'
-
-function validRect([x, y, w, h]: Rect) {
-  return (
-    [x, y, w, h].every(Number.isFinite) &&
-    x >= 0 &&
-    y >= 0 &&
-    w >= 0.005 &&
-    h >= 0.005 &&
-    x + w <= 1 + 1e-8 &&
-    y + h <= 1 + 1e-8
-  )
-}
 
 const asset = (name: string) => join(process.cwd(), 'node_modules', 'pdfjs-dist', name) + sep
 
