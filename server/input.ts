@@ -142,7 +142,12 @@ export const command = z.discriminatedUnion('action', [
   z.strictObject({ action: z.literal(['profile', 'site', 'create', 'dismiss']), ...target }),
   z.strictObject({ action: z.literal('split'), ...auth, text, requestId: z.uuid() }),
   z.strictObject({ action: z.literal('context'), ...target, text }),
-  z.strictObject({ action: z.literal('analyze'), ...target, crop: z.strictObject(region).optional() }),
+  z.strictObject({
+    action: z.literal('analyze'),
+    attemptId: z.uuid().optional(),
+    ...target,
+    crop: z.strictObject(region).optional(),
+  }),
   z.strictObject({ action: z.literal('save'), ...expected, content }),
   z.strictObject({ action: z.literal(['sign', 'issue']), ...expected }),
   z.strictObject({ action: z.literal(['return', 'close']), ...expected, reason: text }),

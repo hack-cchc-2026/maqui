@@ -32,9 +32,10 @@ export const statuses: Record<State, string> = {
   closed: 'Cerrada',
 }
 export const outcomes = {
+  review: 'Revisión necesaria',
   missing: 'Información insuficiente',
   new: 'Nueva RDI sugerida',
-  clear: 'Aclaración encontrada',
+  clear: 'Consulta resuelta',
   similar: 'RDI similar existente',
 }
 export const fields: Record<Exclude<keyof Content, 'sources'>, string> = {

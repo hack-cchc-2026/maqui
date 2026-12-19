@@ -11,9 +11,18 @@ export function place(text: string): Place {
   const unit =
     t.match(/\b(?:departamento|depto|dpto|dpt|unidad|dto)\.?\s*(?:n[º°]?\s*)?(\d{1,5}[a-z]?)\b/)?.[1] ??
     t.match(/\b(?:en (?:el )?|del |del depto )([1-9]\d{2,3})\b(?![.,]?\d|\s*(?:mm|cm|m)\b)/)?.[1]
-  const room = t.match(
-    /\b(bano|dormitorio|cocina|sala de estar|terraza|lavadero|pasillo|logia|living|comedor|bodega)\b/,
-  )?.[1]
+  const room =
+    [
+      ...new Set(
+        t
+          .replace(/\boficina tecnica\b/g, '')
+          .match(
+            /\b(?:oficina|bano|salon|vestibulo|dormitorio|cocina|sala de estar|terraza|lavadero|pasillo|logia|living|comedor|bodega)\b/g,
+          ) ?? [],
+      ),
+    ]
+      .sort()
+      .join(' y ') || undefined
   const axes = t.match(
     /\b(?:entre(?: los)?(?: ejes)?|ejes?)\s+([a-z0-9]{1,2})\s*(?:y|[-–])\s*([a-z0-9]{1,2})\b/,
   )
@@ -35,7 +44,11 @@ function location({ tower, floor, unit, room, axes }: Place) {
     tower && 'Torre ' + tower,
     floor && 'Piso ' + floor,
     unit && 'Depto. ' + unit,
-    room && room[0].toUpperCase() + room.slice(1).replace('ano', 'año'),
+    room &&
+      (room[0].toUpperCase() + room.slice(1))
+        .replace(/bano/gi, (s) => s[0] + 'año')
+        .replace(/salon/gi, (s) => s[0] + 'alón')
+        .replace(/vestibulo/gi, (s) => s[0] + 'estíbulo'),
     axes && 'Ejes ' + axes,
   ]
     .filter(Boolean)
@@ -57,14 +70,44 @@ const signals = {
 type Kind = keyof typeof signals
 export function kind(text: string) {
   const t = fold(text)
-  return (Object.keys(signals) as Kind[]).find((k) => signals[k].test(t))
+  if (/\bventanas?\b/.test(t) && !/\b(?:ductos?|conductos?|vigas?|extraccion|ventilacion)\b/.test(t))
+    return 'opening'
+  const known = (Object.keys(signals) as Kind[]).find((k) => signals[k].test(t))
+  return known ?? (/\bv[- ]?\d{1,3}\b/.test(t) && !/\bvigas?\b/.test(t) ? 'opening' : undefined)
 }
 export function isFrame(text: string) {
   return /\b(?:marcos?|d-108)\b/.test(fold(text))
 }
 export function openingCode(text: string) {
-  const id = fold(text).match(/\bv[- ]?(\d{1,3})\b/)?.[1]
-  return id ? 'V-' + id.padStart(2, '0') : undefined
+  // Stable scope for matching a draft even when its codes occur in a different order.
+  const codes = new Set<string>()
+  for (const match of fold(text).matchAll(/\bv[- ]?(\d{1,3})\b/g)) codes.add('V-' + match[1].padStart(2, '0'))
+  return [...codes].sort().join(' y ') || undefined
+}
+
+const concreteElement =
+  /\b(?:sobre\s*cimiento|cimiento|fundacion(?:es)?|zapata|radier|losa|viga|muro|pilar|columna|dado|poste|cadena|pilote|emplantillado|pavimento|vereda|rampa|escalera|graderia|solera|machon|dintel|platea|encepado|sobrelosa|pedestal|estribo|meson|banco|cuneta|canaleta|camara|estanque|piscina|calzada|piso industrial|base de anclaje)s?\b/
+
+// Pregunta de alcance previa a la comparación. Una referencia concreta puede
+// identificar el elemento sin que el relato mencione su nombre.
+export function concreteContext(text: string): string | undefined {
+  const t = fold(text)
+  if (!/\b(?:hormigon(?:es|ar|ando|ado|ados)?|concreto)\b/.test(t)) return
+  if (
+    !/\b(?:hormigonar|hormigonando|hormigonado|vaciado|vaciar|verter|pedido|pedir|encargar|despacho|colocar|orden de compra)\b/.test(
+      t,
+    )
+  )
+    return
+  if (concreteElement.test(t) || /\b(?:detalle|partida|elemento|corte)\s*(?:n[°º]?\s*)?[a-z]?-?\d+\b/.test(t))
+    return
+  if (
+    !/\b(?:distint[oa]s?|diferentes?|difieren?|no (?:me )?(?:calza|cuadra|coincide)n?|discrepancia|grado|resistencia|detenid[oa]|pendiente|contradiccion|que hormigon)\b/.test(
+      t,
+    )
+  )
+    return
+  return '¿Qué elemento de la obra van a hormigonar?'
 }
 
 function topic(text: string): Topic {
@@ -73,10 +116,25 @@ function topic(text: string): Topic {
   const t = fold(text)
   const locationText = location(place(text))
   const base = { location: locationText, text }
+  if (!k && /\b(?:hormigon\w*|concreto)\b/.test(t)) {
+    const names = Array.from(
+      text.matchAll(
+        /\b(?:sobre\s*cimiento|cimiento(?:s? corridos?)?|fundaci[oó]n(?:es)?|zapata|radier|losa|viga|muro|pilar|pavimento|emplantillado)s?\b/gi,
+      ),
+      (m) => m[0].toLowerCase(),
+    )
+    const element = [...new Set(names)].join(' y ')
+    return {
+      ...base,
+      subject: element && element.length < 80 ? 'Hormigón · ' + element : 'Hormigón por definir',
+      element: element.length <= 80 ? element : '',
+      disciplines: '',
+    }
+  }
   switch (k) {
     case 'opening': {
-      const element =
-        (isFrame(text) ? 'Marco' : /\bventan/.test(t) ? 'Ventana' : 'Vano') + (id ? ' ' + id : '')
+      const label = isFrame(text) ? 'Marco' : /\bventan/.test(t) ? 'Ventana' : 'Vano'
+      const element = label + (id?.includes(' y ') ? 's' : '') + (id ? ' ' + id : '')
       const disciplines = [
         /arquitectura|a-10/.test(t) && 'Arquitectura',
         /estructura|e-203/.test(t) && 'Estructuras',
@@ -85,7 +143,7 @@ function topic(text: string): Topic {
         .join(' · ')
       const subject = isFrame(text)
         ? 'Dimensiones del marco y del vano'
-        : /ancho|luz|anchura/.test(t)
+        : /ancho|luz|anchura/.test(t) && !/\b(?:alto|altura)\b/.test(t)
           ? 'Ancho libre del vano'
           : 'Dimensiones de la abertura'
       return { ...base, subject: subject + (id ? ' ' + id : ''), element, disciplines }
@@ -135,8 +193,19 @@ function partition(segment: string): string[] {
     if (!left || !right || !kind(left) || !kind(right)) continue
     const different = kind(left) !== kind(right)
     const differentPlaces = conflicts(place(left), place(right))
-    const differentElements =
-      openingCode(left) && openingCode(right) && openingCode(left) !== openingCode(right)
+    const leftCodes = openingCode(left)
+    const rightCodes = openingCode(right)
+    const differentElements = leftCodes && rightCodes && leftCodes !== rightCodes
+    // In a list, the predicate applies to all codes. Separate independent reports
+    // such as “V3 está fisurada y V4 no cierra” as before.
+    if (
+      !differentPlaces &&
+      differentElements &&
+      !/\b(?:vigas?|ductos?|conductos?)\b/.test(normalized) &&
+      /\bv[- ]?\d{1,3}$/.test(fold(left)) &&
+      /^(?:(?:la |el )?(?:ventana |vano |marco ))?v[- ]?\d{1,3}\b/.test(fold(right))
+    )
+      continue
     if (different || differentPlaces || differentElements) {
       // Avoid splitting a single definition between a door and its opening.
       if (
@@ -174,19 +243,51 @@ export function split(text: string): Topic[] {
         continue
       }
       const prev = pieces.at(-1)
+      if (prev && concreteContext(prev) && !conflicts(place(prev), place(part))) {
+        const clarification = fold(part)
+        const identifiesElement =
+          concreteElement.test(clarification) &&
+          !/^(?:otr[oa]|ademas|tambien|por otra parte|aparte)\b/.test(clarification) &&
+          !/\b(?:tiene|presenta|falla|falta|fisura|no|otro|otra)\b/.test(clarification)
+        const consequence =
+          /^(?:tengo|tenemos|esta|quedo|sigue) (?:detenid[oa]|pendiente|parad[oa]|suspendid[oa]) (?:el |la )?(?:pedido|orden|vaciado|despacho|compra)\b/.test(
+            clarification,
+          )
+        if (
+          concreteElement.test(clarification) &&
+          /\b(?:fisura|fisurado|grieta|agrietado|desalineado|desplomado)\b/.test(clarification)
+        ) {
+          pieces.push(part)
+          continue
+        }
+        if (identifiesElement || consequence) {
+          pieces[pieces.length - 1] += ' ' + part
+          continue
+        }
+      }
       // Una frase de contexto seguida de una pregunta dependiente no
       // constituye dos solicitudes por el solo hecho de haber un punto.
+      const dependentDetail =
+        prev &&
+        !/[?¿]/.test(prev) &&
+        !conflicts(place(prev), place(part)) &&
+        !kind(prev) &&
+        !/^(?:otr[oa]|ademas|tambien|por otra parte|aparte)\b/.test(fold(part)) &&
+        (/^(?:falta|necesito|hay que) (?:aclarar|confirmar|revisar|definir|resolver)l[oa]\b/.test(
+          fold(part),
+        ) ||
+          /\b(?:esa misma|ese mismo|la misma|el mismo|difiere de|no coincide con)\b/.test(fold(part)))
       const followsContext =
         prev &&
         !kind(prev) &&
         !kind(part) &&
         !/[?¿]/.test(prev) &&
         !conflicts(place(prev), place(part)) &&
-        !/^(?:otra?\b|ademas|tambien|por otra parte|aparte)\b/.test(fold(part)) &&
+        !/^(?:otr[oa]|ademas|tambien|por otra parte|aparte)\b/.test(fold(part)) &&
         (/^¿/.test(part) ||
           (/^(?:en |para |respecto |sobre |segun |estamos |se |necesito )/.test(fold(prev)) &&
             !/^(?:hay|falta|tenemos|se observa)\b/.test(fold(part))))
-      if (followsContext) {
+      if (followsContext || dependentDetail) {
         pieces[pieces.length - 1] += ' ' + part
         continue
       }

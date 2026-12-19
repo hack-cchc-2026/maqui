@@ -608,6 +608,9 @@ header {
   outline: none !important;
   font-size: 15px;
 }
+.observation textarea::placeholder {
+  color: #586e7e;
+}
 textarea::placeholder,
 input::placeholder {
   color: #768996;
@@ -797,6 +800,7 @@ input::placeholder {
   color: #275888;
 }
 .returned,
+.review,
 .missing {
   color: #925216;
   background: #fff1d7;
@@ -1005,6 +1009,14 @@ select,
   padding: 13px 15px;
   border-radius: 9px;
   overflow-wrap: anywhere;
+}
+.result-label {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+}
+.highlight.missing > button {
+  margin-block-start: 12px;
 }
 .highlight p {
   margin-top: 5px;
@@ -1590,6 +1602,37 @@ dialog.wide {
   font-size: 12.5px;
   margin: 12px 0 20px;
   color: #34645f;
+}
+.stage-times {
+  margin: 6px 0 12px;
+  padding: 10px 12px;
+  background: var(--bg);
+  border-radius: 8px;
+  font-variant-numeric: tabular-nums;
+}
+.stage-times dl > div {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) max-content;
+  gap: 10px;
+  padding: 3px 0;
+}
+.stage-times dl > div:first-child {
+  color: var(--teal);
+  font-weight: 650;
+  border-bottom: 1px solid var(--line);
+  padding-bottom: 7px;
+  margin-bottom: 4px;
+}
+.stage-times span,
+.stage-times p {
+  color: var(--muted);
+  font-size: 12px;
+}
+.stage-times span {
+  white-space: nowrap;
+}
+.stage-times p {
+  margin: 6px 0 0;
 }
 .findings > .primary.full {
   margin: 0 0 12px;

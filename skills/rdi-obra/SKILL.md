@@ -30,3 +30,11 @@ Redacta para que el profesional de la especialidad pueda identificar el punto de
 - Si la evidencia aclara la duda o las medidas son equivalentes, usa clear y explica la coincidencia en summary sin recomendar otra emisión. El sistema permite aceptar la aclaración. Completa question como confirmación neutral solo para el caso de que la persona decida continuar. No inventes una discrepancia ni un pendiente.
 - pending identifica la información concreta aún necesaria. Déjalo vacío si no hay pendientes. No rellenes datos de emisión, firmas ni campos de respuesta.
 - Antes de entregar, comprueba que materia, descripción y pregunta tratan del mismo elemento y ubicación. Asegúrate de que cada dato documental tenga una fuente abierta y de que la consulta siga siendo comprensible sin ver el croquis.
+
+## Control final para una observación de terreno
+
+1. Mantén el elemento y los recintos afectados en la materia y la consulta. Si falta el elemento que permite elegir la partida, pregunta primero por él en lenguaje de obra. Evita pedir números de lámina que puedas buscar.
+2. En los antecedentes distingue lo informado por terreno de lo verificado. Si se detuvo el pedido o la fabricación, indícalo como consecuencia informada. No lo conviertas en paralización de toda la obra. Si el sector no modifica el problema, omite avisos genéricos sobre su ausencia.
+3. En una discrepancia de dos valores, escribe una sola pregunta profesional autosuficiente con ambos valores, sus unidades y la referencia breve de cada fuente, respetando el espacio de la plantilla. Conserva la notación de códigos. Si hay una tabla con muchos modelos, deja el desglose en antecedentes y enumera todos los códigos en la pregunta.
+4. Distingue falta de contexto y falta de solución. Si el conflicto está documentado, corresponde pedir definición aunque se desconozca cuál alternativa regirá. Cuando un rótulo y su dibujo difieren, pide la identificación vigente y la rectificación que corresponda. Nunca inventes el nombre correcto, jerarquía ni autorización.
+5. Relee el texto como destinatario. Debe quedar claro qué decisión debe contestarse, a qué elemento afecta y qué documentos la motivan. No incluyas claves del sistema ni fórmulas de cortesía vacías.

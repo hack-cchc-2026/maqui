@@ -32,8 +32,11 @@ export type Source = {
 }
 export type Topic = { text: string; element: string; location: string; disciplines: string; subject: string }
 export type Finding = {
+  timing?: { totalMs: number; stages: { name: string; count: number; durationMs: number }[] }
+  attemptId?: string
   subject?: string
-  outcome: 'clear' | 'missing' | 'similar' | 'new'
+  verified?: boolean
+  outcome: 'clear' | 'missing' | 'similar' | 'new' | 'review'
   summary: string
   question: string
   pending: string

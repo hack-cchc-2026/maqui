@@ -139,11 +139,28 @@ async function api(
     let rest = ''
     for (;;) {
       const { done, value } = await reader.read().catch(() => ({ done: true, value: '' }))
-      if (done) throw Error('Se interrumpió el análisis. Reintenta o continúa redactando.')
+      if (done) {
+        if (!upload && payload.attemptId && w) {
+          onProgress('Conexión interrumpida · comprobando el resultado guardado')
+          for (const delay of [0, 2000, 4000, 8000, 12000]) {
+            if (delay) await new Promise((resolve) => setTimeout(resolve, delay))
+            const latest = await api().catch(() => null)
+            if (!latest) continue
+            if ('needsSite' in latest || latest.site.id !== w.site.id || latest.user.id !== w.user.id) break
+            const current = latest.issues.find((i) => i.id === payload.id)
+            if (!current || current.closed) break
+            if (current.finding?.attemptId === payload.attemptId) return latest
+          }
+        }
+        throw Error(
+          'Se interrumpió la conexión antes de confirmar el resultado. Actualiza la ficha antes de reintentar.',
+        )
+      }
       const lines = (rest + value).split('\n')
       rest = lines.pop() || ''
       for (const line of lines) {
         const event = JSON.parse(line)
+        if (event.heartbeat) continue
         if (event.error) throw Object.assign(Error(event.error), { limit: event.limit })
         if (event.activity) onProgress(event.activity)
         else return event
@@ -407,8 +424,11 @@ function Desk({ initial }: { initial: Workspace }) {
     report((p) => ({ ...p, [id]: [] }))
     run((p) => ({ ...p, [id]: 'busy' }))
     try {
-      const fresh = await api('analyze', { id, crop: selection }, from, (line) =>
-        report((p) => ({ ...p, [id]: [...(p[id] || []), line] })),
+      const fresh = await api(
+        'analyze',
+        { id, crop: selection, attemptId: crypto.randomUUID() },
+        from,
+        (line) => report((p) => ({ ...p, [id]: [...(p[id] || []), line] })),
       )
       set((prev) =>
         prev.site.id !== from.site.id || prev.user.id !== from.user.id
@@ -618,7 +638,7 @@ function Desk({ initial }: { initial: Workspace }) {
               </button>
             </p>
           )}
-          {r && data && authorMode && finding && !updating && !progress[issue.id] && (
+          {r && data && authorMode && finding && finding.outcome !== 'review' && !updating && !progress[issue.id] && (
             <button
               className="primary full"
               onClick={() => {
@@ -733,7 +753,9 @@ function Desk({ initial }: { initial: Workspace }) {
               <div>
                 <span className="eyebrow">Investigación técnica</span>
                 <h1>{title}</h1>
-                <p>Describe lo que observaste en obra para revisar los antecedentes o preparar una RDI.</p>
+                <p id="observation-hint">
+                  Cuenta qué encontraste, dónde y qué impide avanzar. Luna revisará los documentos de la obra.
+                </p>
               </div>
             </div>
           ) : (
@@ -802,15 +824,17 @@ function Desk({ initial }: { initial: Workspace }) {
                   <div className="heading">
                     <h2>
                       <PencilLine />
-                      Observación de terreno
+                      <label htmlFor="field-observation">Observación de terreno</label>
                     </h2>
                     <span className="muted counter">{text.length} / 5000</span>
                   </div>
                   <div className="observation">
                     <textarea
-                      aria-label="Observación de terreno"
+                      id="field-observation"
+                      aria-describedby="observation-hint"
+                      required
                       maxLength={5000}
-                      placeholder="Describe el problema, su ubicación y qué necesitas aclarar."
+                      placeholder="Al replantear la puerta del baño medimos 85 cm de vano. El plano indica 90 cm y tenemos que encargar el marco."
                       value={text}
                       onChange={(e) => {
                         write(e.target.value)
@@ -859,7 +883,7 @@ function Desk({ initial }: { initial: Workspace }) {
                     <p>
                       {local
                         ? 'En modo local puedes redactar y consultar el historial. La lectura de los PDF requiere activar Luna.'
-                        : 'Al investigar o crear un borrador, Luna recibe la observación y puede consultar páginas de los PDF. Usa solo información autorizada.'}
+                        : 'Luna recibe tu relato, fragmentos y vistas de los PDF. Una segunda lectura puede volver a consultar esos respaldos. Usa solo información autorizada.'}
                     </p>
                   </div>
                 )}
@@ -1168,9 +1192,22 @@ function Desk({ initial }: { initial: Workspace }) {
           )}
           {(dialog === 'context' || dialog === 'place') && (
             <div className="stack">
+              {dialog === 'context' && target?.finding?.outcome === 'missing' && (
+                <div className="highlight missing">
+                  <b>Para continuar la revisión</b>
+                  <p id="context-request">{target.finding.pending || target.finding.question}</p>
+                </div>
+              )}
               <label className="field">
                 {dialog === 'place' ? 'Torre, piso, recinto o ejes' : 'Observación completa de este problema'}
                 <textarea
+                  aria-describedby={
+                    dialog === 'place'
+                      ? undefined
+                      : target?.finding?.outcome === 'missing'
+                        ? 'context-request context-hint'
+                        : 'context-hint'
+                  }
                   value={reason}
                   maxLength={dialog === 'place' ? 300 : 5000}
                   placeholder={dialog === 'place' ? 'Indica el sector de la obra' : ''}
@@ -1191,9 +1228,9 @@ function Desk({ initial }: { initial: Workspace }) {
                 </button>
               ) : (
                 <>
-                  <small>
-                    Indica las correcciones o referencias que faltan. Las medidas manuales se consideran
-                    declaraciones del profesional.
+                  <small id="context-hint">
+                    Agrega el dato al relato original. Si incluyes medidas, distingue lo que mediste en obra
+                    de lo que indica el plano.
                   </small>
                   <button
                     className="primary"

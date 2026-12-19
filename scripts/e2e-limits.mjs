@@ -13,9 +13,23 @@ try {
   let attempts = 0
   await p.route('**/api/work', (route) => {
     const req = route.request()
-    if (req.method() !== 'POST' || req.postDataJSON().action !== 'analyze' || attempts++ > 0)
-      return route.continue()
+    if (req.method() !== 'POST' || req.postDataJSON().action !== 'analyze') return route.continue()
+    attempts++
+    if (attempts === 2) {
+      // Confirmar en servidor pero perder el evento final en tránsito.
+      return route.fetch().then(async (response) => {
+        assert.equal(response.status(), 200)
+        assert.match(await response.text(), /attemptId/)
+        await route.fulfill({
+          status: 200,
+          contentType: 'application/x-ndjson',
+          body: '{"heartbeat":true}\n',
+        })
+      })
+    }
+    if (attempts > 2) return route.continue()
     const lines = [
+      { heartbeat: true },
       { activity: 'Lámina abierta · A-01 rev. 3 · pág. 2' },
       { limit: 'views', error: 'Se alcanzó el límite de 10 vistas. Indica una página concreta.' },
     ]

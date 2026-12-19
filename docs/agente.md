@@ -31,20 +31,47 @@ Las [herramientas del SDK](https://openai.github.io/openai-agents-js/guides/tool
 
 | Herramienta | Alcance |
 | --- | --- |
-| listar_documentos | Devuelve metadatos de la revisión vigente y claves aleatorias por ejecución. |
+| listar_documentos | Devuelve metadatos de la revisión vigente, claves temporales y hasta ocho fragmentos candidatos de los primeros seis documentos multipágina, priorizando las especificaciones, y hasta seis coincidencias en las primeras 24 láminas individuales. Las ampliaciones automáticas de códigos también consumen una vista. |
 | consultar_referencias | Separa la biblioteca general de los planos y EETT. |
-| abrir_pagina | Verifica una clave y página. PDF.js representa la página completa o el recorte elegido. El agente recibe una imagen PNG y su clave de página. |
+| abrir_par | Abre dos páginas en paralelo. Cada página y ampliación conserva su costo en vistas. |
+| calcular_geometria | Calcula pendientes, desniveles, conversiones, perfiles y cabida según mediciones de fuentes abiertas. Los resultados dependen del alcance y las unidades transcritas. |
+| abrir_pagina | Verifica una clave y página. PDF.js representa la página completa o el recorte elegido. El agente recibe una imagen PNG, su clave y hasta 7000 caracteres de apoyo. Los recortes omiten el texto externo. |
+| buscar_en_documentos / buscar_partidas | Busca por contenido o partida en un documento elegido o en las primeras 24 revisiones vigentes. Devuelve hasta ocho candidatos. |
+| consultar_indice / leer_texto_pagina | Recupera encabezados o texto auxiliar sin generar una cita. |
+| ampliar_detalle | Recorta una zona de una lámina ya abierta y consume una vista. |
+| comparar_especificaciones | Contrasta propiedades nominales de dos páginas abiertas. Normaliza grafías. La interpretación del material y el alcance requieren verificación. |
 | buscar_rdi | Recupera datos acotados de emisiones de la obra. Una coincidencia no implica resolución. |
 | comparar_medidas | Valida dos referencias abiertas, verifica atributos y normaliza las unidades en código. |
 | preparar_borrador | Comprueba las claves, clasifica las páginas abiertas y devuelve una propuesta. No tiene acceso a firmas, folios ni escrituras SQL. |
 
-Para reducir lo enviado al proveedor se transmite la [imagen de cada página pertinente](https://developers.openai.com/api/docs/guides/file-inputs) como parte visual de la salida de una herramienta. El PDF íntegro se mantiene en el servidor. Los textos de observación, metadatos y consultas previas seleccionadas sí pueden salir al proveedor. Usa solamente datos ficticios o autorizados. El SDK trabaja con trazas desactivadas, `store: false` y sin registro del cliente HTTP. Las políticas de retención del proveedor se verifican por separado.
+Para reducir lo enviado al proveedor se transmite la [imagen de cada página pertinente](https://developers.openai.com/api/docs/guides/file-inputs) como parte visual de la salida de una herramienta. El PDF íntegro se mantiene en el servidor. Los textos de observación, metadatos, consultas previas seleccionadas y fragmentos recuperados, incluso de páginas candidatas, pueden salir al proveedor. Usa solamente datos ficticios o autorizados. El SDK trabaja con trazas desactivadas, `store: false` y sin registro del cliente HTTP. Las políticas de retención del proveedor se verifican por separado.
+
+## Relato de terreno y búsqueda local
+
+El profesional puede relatar un hallazgo, su ubicación y la decisión pendiente. Ejemplo «Al presentar el marco en el baño del segundo piso, el vano medido difiere del detalle de arquitectura. Quedó pendiente el pedido». El asistente conserva los códigos relacionados. Si falta una referencia decisiva debe pedirla en Información insuficiente. Una coincidencia respaldada se puede cerrar sin emisión. Verificar siempre las fuentes antes de aceptar la sugerencia.
+
+Al cargar un PDF y bajo demanda para revisiones existentes, el servidor usa Poppler y una caché en memoria por contenido. Necesita pdftotext y pdftoppm en PATH. El OCR local en español intenta las dos primeras páginas sin texto por archivo. Puede faltar contenido por escaneo, extracción parcial o límites de tiempo. La búsqueda pondera términos, códigos, encabezados y vectores dispersos de familias de conceptos técnicos. La lista orienta la apertura visual y carece de valor probatorio por sí sola. Los resultados de texto consumen operaciones, las imágenes consumen también vistas. Al reiniciar se reconstruye la caché a demanda.
+
+Para medir recuperación sin llamar a Luna ejecuta `npx tsx scripts/evaluate-retrieval.ts documento.pdf relatos.txt paginas.json`. Usa una línea por caso con número y espacio, y un arreglo JSON de listas de páginas físicas desde 1, por ejemplo `[[2],[7,8],[]]`. Una lista vacía excluye el caso del denominador. Comprueba separación y cobertura entre diez candidatos. Evalúa la interpretación y las citas aparte con el flujo real de investigación.
+
+## Verificación antes de presentar una conclusión
+
+El catálogo se ordena según códigos, términos del relato y familia de especialidad. Cuando hay archivos multipágina, el primer mensaje ya incluye el catálogo de obra, los resultados de búsqueda y el historial de emisiones. Las búsquedas en planos y documentos extensos se ejecutan en paralelo. [MiniLM local](embeddings.md) reordena los candidatos con vectores multilingües. El índice espacial agrupa texto y rótulos cercanos y propone hasta cuatro regiones por página. La posición sirve para ampliar, nunca para medir a escala. Si hay recorte se intenta OCR en español sin conexión. Las páginas rasterizadas pueden carecer de etiquetas nativas. El OCR por sí solo no acredita una lectura.
+
+Las imágenes representadas se reutilizan en memoria hasta 40 entradas o 24 millones de unidades de caché. El PDF debe volver a obtenerse con permiso de obra antes de consultar la caché. El contenido, página y recorte determinan la entrada. El resultado de OCR se guarda temporalmente por hash de imagen. Las lecturas locales se descartan al reiniciar.
+
+Luna formula la propuesta y el servidor valida claves, unidades, recintos y referencias. Los cálculos solo sirven de apoyo si sus vistas se citan. Para una aclaración o una RDI nueva, otra solicitud al mismo modelo recibe el relato, las afirmaciones y las imágenes ya consultadas de las fuentes utilizadas. No recibe la etiqueta de decisión original ni herramientas. Confirma cada lectura, el alcance, los cálculos y el estado. Esta solicitud consume tiempo y puede generar cargos adicionales, pero reutiliza las vistas y no abre archivos nuevos. El límite total sigue siendo de 110 segundos. Una segunda lectura del mismo modelo puede compartir errores con la primera y no sustituye la revisión profesional.
+
+- **Consulta resuelta** requiere una aclaración respaldada sin decisión pendiente.
+- **Nueva RDI sugerida** requiere una discrepancia o definición pendiente respaldada. El profesional comprueba la propuesta.
+- **Información insuficiente** identifica el contexto faltante. **RDI similar existente** permite revisar un antecedente. Estos dos estados no afirman una resolución ni pasan por una segunda inferencia.
+- **Revisión necesaria** conserva las páginas como consultadas, sin convertirlas en respaldos del borrador. Aparece si la segunda lectura falla o discrepa, o se agotan las correcciones después de haber abierto fuentes. Se puede aportar contexto o volver a investigar. **Investigación incompleta** avisa de una interrupción sin propuesta.
 
 ## Límites y recuperación
 
 Cada investigación aborda una observación. El agente selecciona antecedentes para responderla. Puede omitir documentos relevantes y no realiza una auditoría exhaustiva de la obra. Una referencia válida identifica una página consultada. El profesional debe comprobar que la página respalde la lectura.
 
-Si el agente no consigue terminar dentro de los límites, la interfaz muestra **Investigación incompleta**, el motivo y una acción sugerida. Se conserva la observación. El intento incompleto no genera una propuesta ni modifica los campos del borrador. Si todavía hay un resultado anterior, aparece identificado como tal. Al editar el contexto se invalida el resultado anterior porque cambia la consulta.
+Si el agente no consigue terminar dentro de los límites y no hay un resultado parcial recuperable, la interfaz muestra **Investigación incompleta**, el motivo y una acción sugerida. Se conserva la observación. El intento incompleto no genera una propuesta ni modifica los campos del borrador. Si todavía hay un resultado anterior, aparece identificado como tal. Al editar el contexto se invalida el resultado anterior porque cambia la consulta.
 
 | Límite por intento | Qué cuenta | Cómo continuar |
 | --- | --- | --- |
@@ -100,3 +127,19 @@ node --import tsx --test tests/analysis.test.ts tests/agent.test.ts
 ```
 
 Para probar la lectura visual con el proveedor, configura el [entorno local](../AGENTS.md) y ejecuta `RDIF_AI=openai node --env-file=.env --import tsx tests/probe-luna.ts`. La prueba usa documentos ficticios y consume inferencia real. Con el proyecto compilado, `npm run e2e:luna` incluye la edición, las firmas y la exportación en el navegador.
+
+## Coherencia y reconexión
+
+Identificar un conflicto documentado requiere una definición y no equivale a resolverlo. Si el estado de cierre contradice el resumen o las lecturas nominales, se pide una corrección. Las cotas parciales deben comprobarse contra sus líneas de referencia. La posición de un rótulo orienta la lectura y no acredita dimensiones.
+
+La transmisión incluye señales de actividad cada diez segundos. Si se pierde la respuesta final, el navegador vuelve a consultar la ficha durante unos segundos y solo recupera el resultado con el identificador de ese intento, usuario y obra. Esta comprobación no genera otra inferencia. Si no lo encuentra, actualiza la ficha antes de repetir la investigación.
+
+## Contexto, decisión y tiempos
+
+Si el relato trata de un pedido de hormigón detenido o una diferencia de resistencia sin identificar el elemento, la comprobación local pide ese dato antes de consultar documentos. Una referencia de partida o detalle o un recorte permiten avanzar. En **Aportar contexto** agrega la precisión al relato original para conservar las consecuencias que indicó terreno. Esta comprobación es una regla acotada y no identifica todas las formas de describir un problema.
+
+El verificador separa la evidencia, la existencia de una solución respaldada y la necesidad de solicitar definición. Una diferencia legible con decisión pendiente puede originar una RDI sin conocer la solución. Una lectura dudosa o un desacuerdo con el análisis inicial deja la ficha en revisión. Para discrepancias simples se piden en la consulta las dos alternativas y el origen de cada una. El servidor comprueba explícitamente los dos grados de hormigón o códigos de interruptor cuando las lecturas empleadas muestran exactamente dos valores. La propuesta requiere revisión humana.
+
+Abre **Actividad de la investigación** para ver los tiempos en el servidor de ese intento. Se miden la búsqueda, la recuperación y representación de páginas, el OCR, las solicitudes a Luna y la segunda lectura. La clasificación de los turnos de Luna se basa en la disponibilidad de imágenes y en la herramienta solicitada. La etapa de propuesta incluye el turno completo que devuelve el borrador. No hay acceso al tiempo interno de razonamiento separado del transporte. El total va desde la entrada al investigador hasta el resultado y excluye la carga inicial de la obra, la persistencia posterior y el viaje al navegador. Las etapas pueden solaparse. Los tiempos se guardan con el resultado, sin contenido de los mensajes ni secretos en las métricas. Los resultados antiguos no tienen desglose. Al precargar catálogo e historial, ambas herramientas se retiran de los turnos posteriores.
+
+Las solicitudes idénticas de documento, página y recorte en un mismo turno de Luna comparten una única vista y una única clave. En el siguiente turno, una nueva apertura explícita cuenta de nuevo. El visor distingue los recortes del profesional de las ampliaciones del agente.

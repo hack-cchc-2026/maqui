@@ -10,6 +10,7 @@ import { analyze, split } from './analysis'
 import { conflicts, place, kind, openingCode } from './topics'
 import { activeTemplate, changeTemplate, renderForSite } from './templates'
 import { inspectPdf } from './pdf'
+import { indexPdf } from './document-index'
 
 export type ResponseData = Workspace & { focus?: string; ids?: string[] }
 const oneCase = 'Delimita una sola problemática por RDI antes de continuar.'
@@ -60,7 +61,13 @@ async function separate(ctx: Scope, text: string, requestId: string) {
 }
 
 /** La inferencia no retiene una conexión SQL ni bloquea al autor mientras edita. */
-async function research(session: Session, id: string, crop?: Crop, report?: (line: string) => void) {
+async function research(
+  session: Session,
+  id: string,
+  crop?: Crop,
+  report?: (line: string) => void,
+  attemptId?: string,
+) {
   const token = crypto.randomUUID()
   const input = await scoped(session, true, async (ctx) => {
     const w = await workspace(ctx)
@@ -115,7 +122,7 @@ async function research(session: Session, id: string, crop?: Crop, report?: (lin
     const saved = await ctx.q(
       `update rdif.issues set finding=$4::text::jsonb,research_id=null
       where site_id=$1 and id=$2 and research_id=$3 and not closed returning id`,
-      [w.site.id, id, token, JSON.stringify(finding)],
+      [w.site.id, id, token, JSON.stringify({ ...finding, attemptId })],
     )
     ensure(saved.length, 'La observación cambió. Se ignoró el resultado anterior.')
   })
@@ -216,7 +223,7 @@ export async function execute(
     409,
   )
   if (input.action === 'analyze') {
-    await research(session, input.id, input.crop, report)
+    await research(session, input.id, input.crop, report, input.attemptId)
     return scoped(session, false, workspace)
   }
   return scoped(session, true, async (ctx) => {
@@ -241,6 +248,8 @@ export async function execute(
             422,
           )
         })
+        // Calienta el índice local sin impedir la carga de documentos escaneados.
+        await indexPdf(bytes).catch(() => [])
         await addDocument(
           ctx,
           { id: crypto.randomUUID(), code, rev, title, type, discipline, pages: info.pages, current: true },

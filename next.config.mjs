@@ -1,7 +1,7 @@
 const nextConfig = {
   poweredByHeader: false,
   devIndicators: false,
-  outputFileTracingIncludes: { '/api/work': ['./skills/rdi-obra/SKILL.md'] },
+  outputFileTracingIncludes: { '/api/work': ['./skills/rdi-obra/SKILL.md', './scripts/semantic.py'] },
   serverExternalPackages: [
     'pdfjs-dist',
     '@napi-rs/canvas',

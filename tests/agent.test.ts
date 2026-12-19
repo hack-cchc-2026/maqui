@@ -35,19 +35,23 @@ test('SDK Responses con doble local · claves opacas, página visual y rechazo d
     assert.equal(body.store, false)
     assert.equal(body.model, 'gpt-6-luna')
     const prev = body.input.at(-1).output
-    let name = 'listar_documentos'
+    let name = 'abrir_pagina'
     let args: object = {}
-    if (step === 1) name = 'buscar_rdi'
-    if (step === 2) {
-      const catalog = JSON.parse(
-        body.input.find((i: { type: string }) => i.type === 'function_call_output').output,
+    if (step === 0) {
+      const input = body.input[0].content
+      const { catalogoInicial: catalog, emisionesIniciales } = JSON.parse(
+        typeof input === 'string' ? input : input[0].text,
+      )
+      assert.deepEqual(emisionesIniciales, [])
+      assert.ok(
+        !body.tools.some((t: { name: string }) => ['listar_documentos', 'buscar_rdi'].includes(t.name)),
       )
       const doc = catalog.find((d: { code: string }) => d.code === 'A-103')
       name = 'abrir_pagina'
       args = { document: doc.key, page: 1, seleccion: false }
     }
-    if (step >= 3) {
-      if (step === 3) {
+    if (step >= 1) {
+      if (step === 1) {
         pageKey = JSON.parse(prev[0].text).pageKey
         image = prev[1].type === 'input_image' && prev[1].image_url.startsWith('data:image/png;base64,')
       } else {
@@ -64,7 +68,7 @@ test('SDK Responses con doble local · claves opacas, página visual y rechazo d
         comparison: null,
         sources: [
           {
-            page: step === 3 ? 'inventada' : pageKey,
+            page: step === 1 ? 'inventada' : pageKey,
             kind: 'used',
             note: 'Prueba de referencia.',
             value: null,
@@ -116,7 +120,8 @@ test('SDK Responses con doble local · claves opacas, página visual y rechazo d
   assert.equal(finding.sources[0].rev, '04')
   assert.equal(image, true)
   assert.equal(corrected, true)
-  assert.equal(calls.length, 5)
+  assert.deepEqual(calls, ['abrir_pagina', 'preparar_borrador', 'preparar_borrador'])
+  assert.ok(finding.timing?.stages.some((s) => s.name === 'Luna · propuesta' && s.count === 2))
 })
 
 test('Fallo de proveedor en doble local · conserva un error seguro en vez de una conclusión simulada', async () => {
@@ -184,4 +189,81 @@ test('Sin plantilla, la guía pide corregir materia y consulta. El autor conserv
   assert.equal(proposal(data.issue, original, result).subject, 'Definición del ancho libre del vano V-01')
   assert.equal(proposal(data.issue, { ...original, subject: 'Mi asunto' }, result).subject, 'Mi asunto')
   assert.equal(proposal(data.issue, original, { ...result, subject: undefined }).subject, original.subject)
+})
+
+test('Un pedido sin elemento pide el dato antes de enviar documentos o hacer inferencias', async () => {
+  let calls = 0
+  const f = await investigate(
+    {
+      issue: {
+        ...split('Vamos a hormigonar y la resistencia difiere. Tengo un pedido detenido.')[0],
+        id: 'a',
+        authorId: 'b',
+      },
+      docs: [],
+      issued: [],
+      read: async () => {
+        calls++
+        return new Uint8Array()
+      },
+    },
+    async () => {
+      calls++
+      throw Error('No debe solicitarse')
+    },
+  )
+  assert.equal(f.outcome, 'missing')
+  assert.match(f.pending, /elemento/)
+  assert.equal(calls, 0)
+  assert.equal(f.sources.length, 0)
+  assert.ok(f.timing)
+})
+
+test('Dos solicitudes de la misma vista en el mismo turno comparten lectura y clave', async () => {
+  process.env.OPENAI_API_KEY = 'test'
+  const data = await synthetic()
+  let step = 0,
+    checked = false
+  const double: typeof fetch = async (_url, options) => {
+    const body = JSON.parse(String(options?.body))
+    const call = (id: string, name: string, args: object) => ({
+      type: 'function_call',
+      call_id: id,
+      name,
+      arguments: JSON.stringify(args),
+      status: 'completed',
+    })
+    let output
+    if (step === 0) {
+      output = ['a', 'b'].map((id) =>
+        call(id, 'abrir_pagina', { document: 'A-103', page: 1, seleccion: false }),
+      )
+    } else {
+      const views = body.input
+        .filter((x: { type: string }) => x.type === 'function_call_output')
+        .map((x: { output: unknown[] }) => x.output)
+      assert.equal(views.length, 2)
+      assert.equal(views.flat().filter((part: { type: string }) => part.type === 'input_image').length, 1)
+      const keys = views.map((v: { text: string }[]) => JSON.parse(v[0].text).pageKey)
+      assert.equal(keys[0], keys[1])
+      checked = true
+      output = [
+        call('c', 'preparar_borrador', {
+          outcome: 'missing',
+          subject: 'Vano',
+          summary: 'Falta precisar el sector.',
+          pending: '¿Qué sector?',
+          question: '¿Qué sector corresponde?',
+          comparison: null,
+          match: null,
+          sources: [],
+        }),
+      ]
+    }
+    return Response.json({ id: 'resp_' + step++, object: 'response', status: 'completed', output })
+  }
+  const result = await investigate(data, double)
+  assert.ok(checked)
+  assert.equal(result.sources.length, 1)
+  assert.equal(result.timing?.stages.find((s) => s.name === 'Recuperación de PDF')?.count, 1)
 })

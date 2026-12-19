@@ -87,6 +87,35 @@ export function Sources({ sources, show }: { sources: Source[]; show: (items: It
     </>
   )
 }
+const seconds = (ms: number) =>
+  ms > 0 && ms < 10
+    ? '< 0,01 s'
+    : ms / 1000 < 1
+      ? (ms / 1000).toFixed(2).replace('.', ',') + ' s'
+      : (ms / 1000).toFixed(1).replace('.', ',') + ' s'
+
+function StageTimes({ timing }: { timing: NonNullable<Finding['timing']> }) {
+  return (
+    <div className="stage-times">
+      <dl>
+        <div>
+          <dt>Tiempo total en el servidor</dt>
+          <dd>{seconds(timing.totalMs)}</dd>
+        </div>
+        {timing.stages.map(({ name, count, durationMs }) => (
+          <div key={name}>
+            <dt>
+              {name} <span>× {count}</span>
+            </dt>
+            <dd>{seconds(durationMs)}</dd>
+          </div>
+        ))}
+      </dl>
+      <p>El contador indica cuántas veces se ejecutó cada etapa. Algunas etapas se superponen.</p>
+    </div>
+  )
+}
+
 export function Findings({
   issue,
   activity,
@@ -114,6 +143,15 @@ export function Findings({
 }) {
   const canRetry = limit !== 'catalog' && limit !== 'history'
   const f = issue.finding
+  const OutcomeIcon =
+    f &&
+    {
+      clear: CheckCircle2,
+      missing: CircleAlert,
+      review: CircleAlert,
+      new: GitCompareArrows,
+      similar: History,
+    }[f.outcome]
   return (
     <section className="box findings">
       <div className="heading">
@@ -149,7 +187,9 @@ export function Findings({
       {error && !readOnly && (
         <div className="notice warning" role="alert">
           <div className="grow">
-            {limit && <b>Investigación incompleta</b>}
+            <b className="result-label">
+              <CircleAlert aria-hidden="true" /> Investigación incompleta
+            </b>
             <p>{error}</p>
             {limit && <small>Tu observación se conserva. Este intento no generó una propuesta nueva.</small>}
             {limit && activity.length > 0 && (
@@ -174,9 +214,27 @@ export function Findings({
       {f && (
         <>
           <div className={'highlight ' + f.outcome}>
-            <b>{outcomes[f.outcome]}</b>
+            <b className="result-label" role="status">
+              {OutcomeIcon && <OutcomeIcon aria-hidden="true" />}
+              {outcomes[f.outcome]}
+            </b>
             {f.subject && <h3>{f.subject}</h3>}
             <p>{f.summary}</p>
+            {f.verified && (
+              <small>Segunda lectura concordante · Revisa los originales antes de continuar.</small>
+            )}
+            {f.outcome === 'missing' && (
+              <>
+                <h3>Para continuar la revisión</h3>
+                <p>{f.pending || f.question}</p>
+                {!readOnly && (
+                  <button className="secondary" disabled={busy} onClick={context}>
+                    <PencilLine />
+                    Aportar contexto
+                  </button>
+                )}
+              </>
+            )}
           </div>
           {f.match && (
             <button className="source" onClick={() => match(f.match!.id)}>
@@ -188,21 +246,22 @@ export function Findings({
             </button>
           )}
           <Sources show={show} sources={f.sources} />
-          {f.pending && (
+          {f.outcome !== 'missing' && f.pending && (
             <>
               <h3>Información pendiente</h3>
               <p>{f.pending}</p>
             </>
           )}
-          {f.question && (
+          {f.outcome === 'new' && f.question && (
             <>
               <h3>Consulta sugerida</h3>
               <p>{f.question}</p>
             </>
           )}
-          {!!f.actions.length && (
+          {(f.actions.length > 0 || f.timing) && (
             <details>
               <summary>Actividad de la investigación</summary>
+              {f.timing && <StageTimes timing={f.timing} />}
               <ul>
                 {f.actions.map((a, i) => (
                   <li key={i}>{a}</li>
@@ -215,10 +274,12 @@ export function Findings({
       {!f && !busy && !error && <p>La observación está registrada. Aún falta verificar los antecedentes.</p>}
       {!readOnly && (
         <div className="actions">
-          <button className="link" disabled={busy} onClick={context}>
-            <PencilLine />
-            Aportar contexto
-          </button>
+          {f?.outcome !== 'missing' && (
+            <button className="link" disabled={busy} onClick={context}>
+              <PencilLine />
+              Aportar contexto
+            </button>
+          )}
           {canRetry && (
             <button className="link" disabled={busy} onClick={research}>
               <RefreshCw />

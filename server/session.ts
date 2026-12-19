@@ -280,13 +280,23 @@ export async function work(req: NextRequest) {
     const stream = new ReadableStream({
       async start(controller) {
         function send(record: unknown) {
-          if (active) controller.enqueue(encoder.encode(JSON.stringify(record) + '\n'))
+          if (!active) return
+          try {
+            controller.enqueue(encoder.encode(JSON.stringify(record) + '\n'))
+          } catch {
+            active = false
+          }
         }
-        const result = await withErrors(req, async () =>
-          NextResponse.json(await execute(actor, action, (activity) => send({ activity }))),
-        )
-        send(await result.json())
-        if (active) controller.close()
+        const pulse = setInterval(() => send({ heartbeat: true }), 10000)
+        try {
+          const result = await withErrors(req, async () =>
+            NextResponse.json(await execute(actor, action, (activity) => send({ activity }))),
+          )
+          send(await result.json())
+        } finally {
+          clearInterval(pulse)
+          if (active) controller.close()
+        }
       },
       cancel() {
         active = false

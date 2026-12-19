@@ -70,3 +70,7 @@ La instancia con cuentas escucha en la interfaz local. El servicio de usuario `m
 ## Redacción de RDI con Luna
 
 Mantén [la guía de redacción](skills/rdi-obra/SKILL.md) junto a la aplicación y comprueba su inclusión en la compilación de la ruta `/api/work`. Consulta [el flujo del agente](docs/agente.md) y ejecuta `npm test` para verificar el contrato de la herramienta de borrador. No incorpores los formularios de referencia, sus datos personales ni sus respuestas técnicas a los ejemplos públicos.
+
+## Verificación de antecedentes
+
+Para activar el reordenamiento multilingüe local, consulta [instalación de MiniLM](docs/embeddings.md). Comprueba las pruebas opcionales de OCR y búsqueda con `RDIF_TEST_OCR=1 RDIF_TEST_EMBEDDINGS=1 node_modules/.bin/tsx --test --test-concurrency=1 tests/document-index.test.ts tests/regions.test.ts tests/semantic.test.ts`. Lee [estados y doble lectura](docs/agente.md#verificación-antes-de-presentar-una-conclusión) antes de evaluar las sugerencias. El modelo y los documentos de ensayo reales se mantienen fuera de Git.

@@ -1,3 +1,5 @@
+import { createHash } from 'node:crypto'
+import { spatialIndex, type Label } from './regions'
 import { MAX_DOCUMENT_PAGES } from '../lib/document-limits'
 import { createCanvas } from '@napi-rs/canvas'
 import { join, sep } from 'node:path'
@@ -20,16 +22,43 @@ function validRect([x, y, w, h]: Rect) {
 
 const asset = (name: string) => join(process.cwd(), 'node_modules', 'pdfjs-dist', name) + sep
 
+type Render = { pages: number; text: string; image: string; rows: Label[] }
+const cache = new Map<string, Render>()
+const pending = new Map<string, Promise<Render>>()
+const weight = (r: Render) =>
+  r.image.length + r.text.length + r.rows.reduce((n, row) => n + row.text.length + 96, 0)
 export async function inspectPdf(
   bytes: Uint8Array,
   page: number,
   rect?: Rect,
-): Promise<{ pages: number; text: string; image: string }> {
+  focusCodes: string[] = [],
+  query = '',
+) {
   if (bytes.length > 16 * 1024 ** 2) throw new Error('El archivo supera 16 MiB.')
   if (!Buffer.from(bytes.subarray(0, 5)).equals(Buffer.from('%PDF-')))
     throw new Error('Falta el encabezado de un PDF válido.')
   if (!Number.isInteger(page) || page < 1) throw new Error('El número de página debe comenzar en 1.')
   if (rect && !validRect(rect)) throw new Error('El recorte es demasiado pequeño o está fuera de la página.')
+  const key = createHash('sha256').update(bytes).digest('hex') + ':' + page + ':' + JSON.stringify(rect)
+  let rendered = cache.get(key)
+  if (!rendered) {
+    const job = pending.get(key) ?? renderPdf(bytes, page, rect).finally(() => pending.delete(key))
+    pending.set(key, job)
+    rendered = await job
+  }
+  cache.delete(key)
+  cache.set(key, rendered)
+  let usage = [...cache.values()].reduce((n, r) => n + weight(r), 0)
+  for (const [id, entry] of cache) {
+    if (cache.size <= 40 && usage <= 24_000_000) break
+    cache.delete(id)
+    usage -= weight(entry)
+  }
+  const { rows, ...view } = rendered
+  return { ...view, ...spatialIndex(rows, focusCodes, query) }
+}
+
+async function renderPdf(bytes: Uint8Array, page: number, rect?: Rect): Promise<Render> {
   const pdfjs = await import('pdfjs-dist/legacy/build/pdf.mjs')
   const task = pdfjs.getDocument({
     data: new Uint8Array(bytes),
@@ -77,14 +106,21 @@ export async function inspectPdf(
       clearTimeout(timeout)
     }
     // Un recorte no hereda texto de otras zonas de la lámina.
-    const text = rect
-      ? ''
-      : (await leaf.getTextContent()).items
-          .map((item) => ('str' in item ? item.str : ''))
-          .join(' ')
-          .trim()
-          .slice(0, 24000)
-    return { pages: doc.numPages, text, image: canvas.toDataURL('image/png') }
+    const items = rect ? [] : (await leaf.getTextContent()).items
+    const text = items
+      .map((item) => ('str' in item ? item.str : ''))
+      .join(' ')
+      .trim()
+      .slice(0, 24000)
+    const rows: Label[] = []
+    for (const item of items) {
+      if (!('str' in item) || !item.str.trim()) continue
+      const [x, y] = unit.convertToViewportPoint(item.transform[4], item.transform[5])
+      if (x >= 0 && x <= unit.width && y >= 0 && y <= unit.height)
+        rows.push({ text: item.str.trim().slice(0, 240), x: x / unit.width, y: y / unit.height })
+      if (rows.length >= 10000) break
+    }
+    return { pages: doc.numPages, text, image: canvas.toDataURL('image/png'), rows }
   } finally {
     await task.destroy()
   }
