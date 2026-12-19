@@ -6,10 +6,13 @@
 2. El profesional puede editar la observación de una tarjeta. Para corregir una separación dudosa, deja un solo problema por tarjeta y abre una nueva investigación si falta alguno. La separación inicial usa reglas lingüísticas locales, incluso con Luna conectado. Puede fallar si faltan puntuación o referencias explícitas. Verifica el alcance antes de redactar.
 3. La API obtiene las revisiones vigentes y las RDI emitidas de la obra autenticada. Cada petición de investigación trabaja sobre un caso. El servidor comprueba permisos al recuperar los archivos y valida las referencias antes de guardar el resultado. Una investigación tardía se invalida si el caso se cierra o cambia la observación.
 4. La propuesta contiene resultado, interpretación, pregunta, datos pendientes, fuentes y actividad completada. El profesional decide qué incorporar al borrador. Solo las fuentes utilizadas pueden figurar como respaldos. El profesional comprueba que el fragmento visible realmente respalde la afirmación.
+5. **Crear RDI** guarda el borrador a partir del intento verificado. Si se acaba de crear, tiene los campos de firma completos y conserva respaldos vigentes, se abre **Confirmar firma**. Terreno puede enviarlo a Oficina Técnica y Oficina Técnica a Administración. **Revisar borrador** o cerrar el diálogo conserva el borrador sin firmar. Administración puede derivar su propio borrador a Oficina Técnica para la primera revisión. Reabrir un borrador existente o crearlo manualmente no inicia una firma.
 
 ## Guía de redacción de RDI
 
 El servidor carga [la skill de redacción](../skills/rdi-obra/SKILL.md) en cada investigación con Luna. La guía recoge patrones de una muestra de formularios de obra. No constituye una norma chilena ni entrena los pesos del modelo. Los originales y el informe de revisión se mantienen fuera del repositorio. Para distribuir la aplicación, conserva el archivo de la guía en la raíz del proyecto bajo `skills/rdi-obra/`. Si falta, el análisis comunica el problema y queda disponible la redacción manual.
+
+A.4 se redacta en tercera persona. «Se observó» introduce un contraste verificable y «Se informó» atribuye una consecuencia de terreno. El texto de entrada y los pendientes se conservan en la investigación. El borrador y las plantillas de empresa usan la descripción técnica. La segunda lectura sigue recibiendo las fuentes originales, sus notas y los criterios de medición.
 
 La guía distingue materia, antecedentes, consulta, información pendiente y fuentes. Separa solicitudes, respuestas y distribución. Ante un título heredado o dos ubicaciones incompatibles pide verificar la identificación. Una alternativa planteada en terreno requiere evaluación. Si las medidas resultan equivalentes, la persona puede aceptar la aclaración y cerrar sin emitir.
 
@@ -22,6 +25,17 @@ Las pruebas de `tests/agent.test.ts` usan el SDK con un proveedor simulado local
 La [plantilla de empresa](pdf.md#plantilla-de-empresa) es opcional. El servidor añade a las instrucciones base una pauta de estilo, los nombres de los campos elegidos de un catálogo fijo y una indicación de brevedad si el espacio de la consulta es reducido. El PDF, su nombre y sus textos quedan fuera de la petición a Luna. La plantilla no entra en el catálogo de evidencia y no consume vistas documentales. La simulación local permite verificar el formato del PDF, pero no evalúa el estilo del modelo.
 
 La aplicación completa los nombres, fechas, folio y firmas desde el flujo autorizado. Las pautas de formato mantienen los requisitos de evidencia y revisión. Cada empresa debe revisar la adecuación del texto a su práctica antes de emitir.
+
+## Razonamiento y consumo por investigación
+
+Luna solicita `reasoning.effort = high` en cada turno de investigación, en la aclaración opcional de contexto y en la verificación independiente. Para dejar margen al razonamiento, los topes de salida son 2.048 tokens en contexto, 4.600 por turno del agente y 4.096 en verificación. Se mantienen los límites de tiempo y de vistas documentales.
+
+En **Actividad de la investigación** se muestran las llamadas y el consumo del intento actual. La app guarda `finding.usage` junto al resultado, con entrada, salida, total y el detalle de cada envío. Incluye las correcciones del borrador y los reintentos HTTP. En los intentos nuevos, `calls[].durationMs` mide cada envío hasta leer el cuerpo de la respuesta o el fallo de transporte. Ese tiempo ya está incluido en la etapa correspondiente. Las operaciones locales de búsqueda, OCR y medición no suman tokens por sí mismas. Los datos que Luna recibe en turnos posteriores sí cuentan según el proveedor.
+
+- La entrada incluye la parte en caché y la salida incluye el razonamiento. No vuelvas a sumar esos valores. Cuando falta el detalle se registra como desconocido.
+- Si una solicitud no devuelve uso verificable, la cifra visible es parcial. Si ninguna devuelve datos se indica que no hay información de consumo. Una aclaración enteramente local tiene cero llamadas.
+- Cada nueva investigación o reintento manual tiene su propio conteo. El resultado más reciente sustituye al anterior. En producción también queda una línea `RDIF Luna` con evento `usage` por intento, incluidos fallos, mientras se conserven los registros del servicio. Solo incluye una referencia aleatoria y métricas técnicas. No registra prompts, documentos ni claves.
+- Las investigaciones anteriores a esta medición no contienen totales recuperables en la app. Para estimar un costo, usa las tarifas de la pasarela y su política de caché. Si se factura por millón, multiplica la entrada sin caché, la entrada en caché y la salida por sus respectivas tarifas, suma los tres importes y divide por un millón.
 
 ## Luna conectado
 
@@ -71,6 +85,14 @@ Luna formula la propuesta y el servidor valida claves, unidades, recintos y refe
 - **Nueva RDI sugerida** requiere una discrepancia o definición pendiente respaldada. El profesional comprueba la propuesta.
 - **Información insuficiente** identifica el contexto faltante. **RDI similar existente** permite revisar un antecedente. Estos dos estados no afirman una resolución ni pasan por una segunda inferencia.
 - **Revisión necesaria** conserva las páginas como consultadas, sin convertirlas en respaldos del borrador. Aparece si la segunda lectura falla o discrepa, o se agotan las correcciones después de haber abierto fuentes. Se puede aportar contexto o volver a investigar. **Investigación incompleta** avisa de una interrupción sin propuesta.
+
+### Alturas y ampliaciones
+
+Para contrastar una altura en corte o elevación, Luna conserva el nivel de origen, la cota vertical y el borde superior de la misma vista. Se normalizan coma y punto decimales, unidades métricas y notaciones como `2 (m)`. Una cifra sin unidad puede completarse con la lectura ya comparada de esa misma fuente si concuerda. Una conversión como `200 cm` para un rótulo `2.00` necesita respaldo de la unidad en esa vista. No se deduce la escala a partir de lo que escribió el profesional ni de la otra fuente.
+
+Si una ampliación automática posterior corta el nivel o pierde el elemento, se conserva el detalle completo de la misma página cuando contiene la misma cota en la misma posición y una referencia inequívoca. Los recortes parciales quedan como consultas. No se sustituye una selección humana, una fuente descartada ni una dimensión de otra zona. El segundo lector recibe la página y el detalle completo, sin las pistas del primer lector. Debe confirmar la vista, los extremos, la cifra y la legibilidad antes de respaldar la propuesta.
+
+Cada rechazo genera un evento técnico `validation` en el registro del servidor, asociado a la referencia del intento y a la etapa. Por ejemplo, `height_comparison_mismatch` indica que la lectura citada difiere de la comparada, `height_unit` que falta una unidad válida y `review_axis` que la lectura independiente no confirmó el eje vertical. Los registros técnicos omiten textos, identificadores de documentos, medidas y datos de usuario. El contador `rejection` identifica el rechazo que consume el presupuesto. El primero y el segundo permiten corregir. El tercero detiene el intento y conserva las vistas consultadas con el último aviso si hay evidencia abierta. El reintento inicia una investigación independiente.
 
 ## Límites y recuperación
 
@@ -190,3 +212,23 @@ El visor y las miniaturas pueden aprovechar las imágenes de la investigación. 
 La herramienta distingue la misma notación, una equivalencia comprobada, una diferencia, una lectura incompleta y un dato por revisar. Las longitudes se convierten a nanómetros enteros cuando hay una sola medida por lado y la referencia es compatible. Los códigos conservan sus dígitos. Un valor sin unidades, una tolerancia o un cambio de material requieren revisión específica. La posición de una capa puede aportar contexto al evaluar un espesor. No se descarta si también se pide contrastar su posición o si se observa una inversión sobre el mismo soporte.
 
 La propuesta conserva la consecuencia operativa informada en terreno. Los valores coincidentes permanecen en los respaldos y se priorizan las diferencias en la pregunta. El segundo lector recibe los originales, los atributos completos y la redacción resultante. Puede detener tanto una sugerencia de RDI como una aclaración. El folio y las firmas pertenecen al flujo de revisión de la aplicación.
+
+## Verificación de alturas y partidas
+
+Para una altura simple entre un plano y las especificaciones, `preparar_borrador` puede ejecutar la comparación local en el mismo turno. Exige dos fuentes abiertas de documentos distintos y una medida positiva con unidad explícita por fuente. Los valores proceden de las lecturas documentales. La comparación consume una operación del presupuesto y se mantienen las validaciones de referencias, el límite de dos correcciones y la segunda lectura independiente. Si se distinguen ambos extremos en el recorte inicial, se aprovecha esa vista. Luna conserva la opción de ampliar cuando falta detalle. Las cadenas de cotas y las comparaciones de varias propiedades mantienen sus herramientas específicas.
+
+Para alturas de cierres, barandas, muros y postes, Luna busca cortes o elevaciones y contrasta el origen de la medida, su extremo superior y la dirección de la línea de cota. Un número repetido en planta puede corresponder a una separación horizontal. Las posiciones de los rótulos sirven para localizar el recorte. El valor se lee de la cota impresa. La segunda lectura debe reconocer el recorte y confirmar la vista, el eje, los extremos y la cifra. Si falta respaldo se conserva el caso para revisión. Las investigaciones abiertas de altura con una lectura anterior de plano y sin borrador requieren repetir la comprobación. El servidor conserva los registros previos.
+
+Cuando la observación contrasta la altura de un plano con una exigencia escrita, el agente usa la comparación nominal de altura. Los extremos se comprueban sobre la imagen del plano. La especificación se comprueba como texto, sin atribuirle flechas ni un origen de medición que no indique. La comparación admite metros abreviados y conserva la unidad original. Las cotas simples entre dos dibujos siguen exigiendo referencias homólogas.
+
+En discrepancias entre encabezado y cuerpo de especificaciones, el índice busca la misma propiedad en los dos fragmentos de una partida numerada. Se comprueban las unidades y los calificadores, incluidos mínimos y máximos. Cuando la condición se refiere a un sector, la consulta debe precisar su alcance. Una única página puede acreditar ambas indicaciones. La imagen original sigue siendo obligatoria para la verificación. Si varias partidas comparten el mismo párrafo condicionado y el mismo espesor de título, el servidor puede reunir sus referencias en una sola pregunta antes de la segunda lectura. El mínimo y los sectores se conservan sin calcular una resta entre el título y el texto. Las páginas escaneadas o con estructura ambigua requieren lectura visual y pueden quedar en revisión.
+
+El editor reconoce las abreviaturas de nivel y especificación dentro de una pregunta, por ejemplo «N.T.N.» y «EE.TT.». Las preguntas independientes siguen separándose para evitar mezclar decisiones en una RDI.
+
+Si el relato enumera elementos en conjunto, el agente evita volver a pedir que se escoja uno de esos mismos elementos. Cuando quedan alternativas de ubicación o uso, puede solicitar una aclaración. Las decisiones de ejecución corresponden al profesional responsable.
+
+## Diagnóstico de investigaciones interrumpidas
+
+La referencia de la forma `LUNA-XXXXXXXXXX` identifica un intento. Para investigar un aviso en la instalación local, busca el código en el registro del servicio con `journalctl --user -u maqui-rdi-local.service --since '1 hour ago' --grep 'LUNA-XXXXXXXXXX'`. Sustituye el ejemplo por la referencia que aparece en la ficha. Los eventos de diagnóstico registran etapa, categoría, estado HTTP cuando existe, duración, número de solicitudes y reintento. Excluyen credenciales, respuestas crudas, textos de usuario y documentos.
+
+La investigación comparte un único reintento de transporte entre el análisis y la verificación, con el mismo plazo. Se limita a fallos transitorios de red y HTTP 408, 500, 502, 503 o 504. Respeta la indicación de no reintentar y las esperas del proveedor, hasta 1,5 segundos. Las esperas mayores, la cuota y los problemas de autenticación requieren intervención. La comprobación opcional del contexto no consume ese reintento. La aplicación no repite escrituras, firmas ni emisiones. Si la segunda lectura falla, el resultado queda en revisión y las fuentes quedan como consultadas.

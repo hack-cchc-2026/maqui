@@ -13,7 +13,7 @@ Cloudflare Access y Cloudflare Tunnel se habilitaron temporalmente para que el e
 1. Usa el enlace HTTPS de la demo facilitado por el administrador. La dirección local solo funciona en el PC anfitrión.
 2. Introduce el correo autorizado en Cloudflare Access y confirma el código que recibas.
 3. Inicia sesión en RDI Facil con el mismo correo. Si es tu primer acceso, crea la cuenta, confirma el correo de Supabase y vuelve a entrar. El código temporal de Cloudflare y la contraseña de RDI Facil son distintos.
-4. Si falta una obra, pide al administrador que compruebe el alta en **Equipo**. La lista de acceso remoto y los permisos por obra se administran por separado.
+4. Si falta una obra, pide al administrador que compruebe el alta en **Mi cuenta → Equipo**. La lista de acceso remoto y los permisos por obra se administran por separado.
 
 El PC debe permanecer encendido, conectado y con ambos servicios activos. Evita abrir el puerto 3241 al exterior. La aplicación escucha en la interfaz local y el conector establece la conexión saliente.
 
@@ -29,3 +29,7 @@ systemctl --user is-active maqui-rdi-tunnel.service maqui-rdi-local.service
 El resultado esperado es `inactive` para el túnel y `active` para la aplicación. Comprueba que el acceso local sigue funcionando. Para volver a ofrecer la demo, ejecuta `systemctl --user start maqui-rdi-tunnel.service`.
 
 Al retirar la demo definitivamente, detén el conector, elimina la ruta DNS de la demo y retira el túnel dedicado. Después retira la aplicación y su política exclusiva de Access. Conserva los servicios compartidos, la base de datos local y las cuentas de Supabase. El procedimiento de operación está en [AGENTS.md](../AGENTS.md).
+
+### Vigencia del acceso
+
+La sesión de RDI Facil se renueva al hacer una solicitud. Cloudflare Access conserva su propia vigencia. Si vuelve a pedir un código, verifica el mismo correo para pasar el control de acceso. No hace falta cambiar la política del túnel para renovar la sesión de Supabase.

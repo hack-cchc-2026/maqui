@@ -32,7 +32,7 @@ Crea un archivo privado `.env` con permisos 600 a partir de `.env.example` si to
 
 Ejecuta `npm run build` y luego `npm run local:account`. Para desarrollo usa `RDIF_DEV_PROFILE=account npm run dev`. Abre [RDI Facil](http://127.0.0.1:3241) y sigue el [alta de obra y equipo](README.md#empezar-con-una-obra). Comprueba el servidor con `curl -fsS http://127.0.0.1:3241/api/health`. El endpoint de trabajo devuelve 401 sin sesión. Detén la instancia con Ctrl+C o `npm run account:stop` en Linux antes de recompilar.
 
-La aplicación comparte la base PGlite en `.rdif-data/accounts/` entre usuarios de esta instalación. Crea sus tablas automáticamente. Esta carpeta tiene un bloqueo independiente y está excluida de Git. Al caducar la sesión se pide iniciar sesión de nuevo. Los nombres se guardan al primer ingreso y los permisos se consultan por obra en cada operación. Mantén las copias de seguridad y credenciales fuera de Git.
+La aplicación comparte la base PGlite en `.rdif-data/accounts/` entre usuarios de esta instalación. Crea sus tablas automáticamente. Esta carpeta tiene un bloqueo independiente y está excluida de Git. La migración local 006 habilita la renovación automática al usar la app. Tras la actualización, cada sesión antigua necesita un nuevo ingreso cuando caduque su token. No registres las cookies ni las credenciales de renovación. Los nombres se guardan al primer ingreso y los permisos se consultan por obra en cada operación. Mantén las copias de seguridad y credenciales fuera de Git.
 
 ## Pruebas aisladas
 
@@ -48,7 +48,7 @@ npm run lint
 npm test
 ```
 
-`npm test` ejecuta una selección rápida de acceso, agente, contexto y verificación. Para revisar todas las áreas antes de publicar o desplegar, ejecuta `npm run test:full`. Las pruebas opcionales de OCR y MiniLM requieren las variables indicadas más abajo.
+`npm test` y `npm run test:full` ejecutan la misma selección de 30 pruebas con dos procesos como máximo. Ejecuta una sola vez uno de los dos comandos por verificación, también antes de desplegar. Mantén el total en 30 al cambiar la selección, sustituyendo casos en lugar de sumar otros. La selección cubre acceso, agente, contexto, verificación, plantillas PDF y flujo de RDI, incluidas la emisión y el seguimiento. El agente usa respuestas simuladas locales. Los recorridos de navegador, las comprobaciones operativas y las pruebas de OCR y MiniLM son independientes y opcionales.
 
 Después de compilar, `npm run e2e:documents` verifica las carpetas, la comparación de revisiones, las miniaturas y la descarga. El comando `npm run e2e:template` prueba el editor de plantillas, los permisos y la vuelta al formato estándar con un PDF generado en una obra temporal. PGlite aplica las migraciones 004 y 005 al arrancar. En PostgreSQL compartido, aplica en orden la [migración de plantillas](migrations/004_templates.sql) y la [ampliación a 500 páginas](migrations/005_document_pages.sql) antes de actualizar la aplicación.
 
@@ -71,7 +71,7 @@ La instancia con cuentas escucha en la interfaz local. El servicio de usuario `m
 
 ## Redacción de RDI con Luna
 
-Mantén [la guía de redacción](skills/rdi-obra/SKILL.md) junto a la aplicación y comprueba su inclusión en la compilación de la ruta `/api/work`. Consulta [el flujo del agente](docs/agente.md) y ejecuta `npm test` para verificar el contrato de la herramienta de borrador. No incorpores los formularios de referencia, sus datos personales ni sus respuestas técnicas a los ejemplos públicos.
+Mantén [la guía de redacción](skills/rdi-obra/SKILL.md) junto a la aplicación y comprueba su inclusión en la compilación de la ruta `/api/work`. Consulta [el flujo del agente](docs/agente.md) y verifica el contrato de la herramienta de borrador con la misma ejecución de `npm test`. No incorpores los formularios de referencia, sus datos personales ni sus respuestas técnicas a los ejemplos públicos.
 
 ## Verificación de antecedentes
 
