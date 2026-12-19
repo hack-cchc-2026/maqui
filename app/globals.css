@@ -296,8 +296,7 @@ nav {
   margin-top: 15px;
 }
 nav button,
-.recents button,
-.railfoot button {
+.recents button {
   display: flex;
   align-items: center;
   gap: 12px;
@@ -376,36 +375,6 @@ nav button svg.lucide {
   font-size: 11.5px;
   margin-top: 2px;
 }
-.railfoot {
-  margin-top: auto;
-  display: grid;
-  gap: 15px;
-}
-.modecard {
-  padding: 14px 12px 4px;
-  border-top: 1px solid #345064;
-}
-.modecard span {
-  color: #ecf4f7;
-  font-size: 13px;
-  font-weight: 540;
-  display: flex;
-  align-items: center;
-  gap: 8px;
-}
-.modecard small {
-  margin: 4px 0 0 15px;
-  color: #a0b9c7;
-  font-size: 12px;
-}
-.modecard i,
-.mode i {
-  width: 7px;
-  height: 7px;
-  border-radius: 100%;
-  background: #58d8b7;
-  display: inline-block;
-}
 .surface {
   margin-left: var(--rail);
 }
@@ -419,8 +388,7 @@ header {
   padding: 0 clamp(24px, 3.2vw, 58px);
 }
 .site,
-.user,
-.mode {
+.user {
   display: flex;
   align-items: center;
   gap: 10px;
@@ -482,32 +450,6 @@ header {
 .avatar.admin {
   background: #ece4f9;
   color: #69419b;
-}
-.mode {
-  color: #00695d;
-  background: #e8f6f1;
-  border: 1px solid #c8eae2;
-  font-weight: 600;
-  font-size: 12px;
-  gap: 7px;
-  padding: 5px 10px;
-  border-radius: 24px;
-  white-space: nowrap;
-}
-.mode svg.lucide {
-  width: 15px;
-  height: 15px;
-}
-.mode i {
-  background: #15a77f;
-}
-.mode.sim {
-  background: #fef5e0;
-  color: #885712;
-  border-color: #f4e0b8;
-}
-.mode.sim i {
-  display: none;
 }
 .mobilecontext,
 .mobileTabs {
@@ -1271,29 +1213,24 @@ dialog.wide {
   }
   .logo span,
   .recents,
-  .modecard,
-  nav button span,
-  .railfoot button:not(svg) {
+  nav button span {
     font-size: 0;
   }
   .logo span,
-  .recents,
-  .modecard {
+  .recents {
     display: none;
   }
   .logo {
     justify-content: center;
     padding: 0;
   }
-  .railfoot button,
   nav button {
     justify-content: center;
     gap: 0;
     padding: 15px 0;
     position: relative;
   }
-  nav button svg.lucide,
-  .railfoot button svg.lucide {
+  nav button svg.lucide {
     width: 22px;
     height: 22px;
   }
@@ -1370,8 +1307,7 @@ dialog.wide {
     background: #102b3f;
     overflow: visible;
   }
-  .rail .logo,
-  .railfoot {
+  .rail .logo {
     display: none;
   }
   nav {
@@ -1424,14 +1360,6 @@ dialog.wide {
   .site svg:first-child {
     width: 18px;
   }
-  .mode {
-    font-size: 10.5px;
-    padding: 4px 7px;
-    gap: 4px;
-  }
-  .mode svg.lucide {
-    width: 13px;
-  }
   header {
     height: 58px;
     padding: 0 15px;
@@ -1441,17 +1369,12 @@ dialog.wide {
   .mobilecontext {
     display: flex;
     align-items: center;
-    justify-content: space-between;
+    min-height: 28px;
     font-size: 11.5px;
     padding: 0 15px 3px;
     background: white;
     border-bottom: 1px solid var(--line);
     color: var(--muted);
-  }
-  .mobilecontext .icon {
-    height: 22px;
-    min-height: 24px;
-    padding: 0;
   }
   .surface main {
     padding: 16px 14px 110px;

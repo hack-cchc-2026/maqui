@@ -10,7 +10,6 @@ import {
   FileText,
   FolderOpen,
   Building2,
-  CircleHelp,
   ListChecks,
   PanelRightOpen,
   LoaderCircle,
@@ -67,7 +66,6 @@ const labels = {
 type Approval = keyof typeof labels
 type Dialog =
   | Approval
-  | 'help'
   | 'format'
   | 'template'
   | 'upload'
@@ -334,7 +332,6 @@ function Desk({ initial }: { initial: Workspace }) {
   const todo = w.rdis.filter((x) => task(x, w.user)).length
   const credentials = w.mode === 'demo'
   const local = w.ai === 'demo'
-  const manual = local && !w.examples
   const title =
     view === 'new'
       ? 'Nueva investigación'
@@ -654,15 +651,6 @@ function Desk({ initial }: { initial: Workspace }) {
       }
     />
   )
-  const banner = (
-    <span
-      className={'mode ' + (local ? 'sim' : '')}
-      title={manual ? 'Lectura manual de los PDF' : local ? 'Reglas locales sin inferencia' : w.model}
-    >
-      {local ? <WifiOff /> : <Sparkles />}
-      {manual ? 'Sin IA' : local ? 'IA simulada' : 'Luna'} <i />
-    </span>
-  )
   return (
     <div className="shell">
       <aside className="rail">
@@ -699,19 +687,6 @@ function Desk({ initial }: { initial: Workspace }) {
             </button>
           ))}
         </div>
-        <div className="railfoot">
-          <button onClick={() => popup('help')}>
-            <CircleHelp />
-            Guía de uso
-          </button>
-          <div className="modecard">
-            <span>
-              <i />
-              {credentials ? 'Obra local' : w.account ? 'Supabase Auth' : 'Supabase Cloud'}
-            </span>
-            <small>{w.mode !== 'supabase' ? 'Datos en este equipo' : 'Sesión individual'}</small>
-          </div>
-        </div>
       </aside>
       <div className="surface">
         <header>
@@ -721,7 +696,6 @@ function Desk({ initial }: { initial: Workspace }) {
             <ChevronDown />
           </button>
           <div className="grow" />
-          {banner}
           {canManage && (
             <button className={'link ' + styles.teamButton} onClick={() => popup('profile')}>
               <UsersRound /> Equipo
@@ -740,12 +714,7 @@ function Desk({ initial }: { initial: Workspace }) {
             <ChevronDown />
           </button>
         </header>
-        <div className="mobilecontext">
-          {roles[role]} · {credentials ? 'Obra local' : 'Supabase'}
-          <button className="icon" aria-label="Guía de uso" onClick={() => popup('help')}>
-            <CircleHelp />
-          </button>
-        </div>
+        <div className="mobilecontext">{roles[role]}</div>
         <main aria-busy={busy}>
           {view === 'new' ? (
             <div className="hero">
@@ -969,7 +938,6 @@ function Desk({ initial }: { initial: Workspace }) {
           title={
             {
               ...labels,
-              help: 'Guía de uso',
               format: 'Plantilla de RDI',
               template: 'Plantilla de la empresa',
               upload: doc ? 'Nueva revisión' : 'Cargar documentos',
@@ -1084,37 +1052,6 @@ function Desk({ initial }: { initial: Workspace }) {
                 <Plus /> Crear obra
               </button>
             </form>
-          )}
-          {dialog === 'help' && (
-            <>
-              <h3>De la observación al PDF</h3>
-              <ol>
-                <li>Selecciona la obra y registra una duda. Si son varias, revisa los casos uno por uno.</li>
-                <li>
-                  Abre el borrador o investiga los antecedentes. Contrasta las láminas y acepta solo los
-                  cambios que correspondan.
-                </li>
-                <li>
-                  Revisa el documento antes de firmar. Desde terreno pasa a oficina técnica. La administración
-                  da la aprobación final.
-                </li>
-                <li>
-                  Exporta el PDF para asignar el folio. No se envían correos ni se registra una respuesta
-                  externa.
-                </li>
-              </ol>
-              {credentials && (
-                <p>
-                  Cambia de perfil desde el menú de usuario. Los tres perfiles comparten los documentos de
-                  esta obra en el equipo.
-                </p>
-              )}
-              <p className="notice">
-                {local
-                  ? 'Sin conexión externa. Puedes revisar los PDF manualmente.'
-                  : w.model + ' · Solo documentos autorizados para el proveedor configurado'}
-              </p>
-            </>
           )}
           {dialog === 'format' && (
             <section className="stack">

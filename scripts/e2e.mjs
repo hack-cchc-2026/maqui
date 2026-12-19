@@ -52,7 +52,7 @@ async function canvas() {
 async function main() {
   await kit.launch()
   await enter('FIELD')
-  await ui.see(offline ? 'IA simulada' : 'Luna')
+  assert.equal(await p.locator('header').getByText(/Luna|IA simulada|Sin IA/).count(), 0)
   await capture('01-inicio', false)
   await ui.field('Observación de terreno').fill(openingExample)
   const at = Date.now()
