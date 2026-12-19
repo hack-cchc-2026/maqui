@@ -1,3 +1,4 @@
+import { beginSession, credentials, endSession, lifetime } from './renewal'
 import { AnalysisLimit } from './limits'
 import { authorizeEdge, remote, matchIdentity, checkMembership } from './access'
 import { createHmac, randomBytes } from 'node:crypto'
@@ -5,17 +6,7 @@ import { createClient } from '@supabase/supabase-js'
 import { NextRequest, NextResponse } from 'next/server'
 import { z } from 'zod'
 import { identify, newSite, manage, selectSite } from './accounts'
-import {
-  accounts,
-  localTransaction,
-  hash,
-  createLocalSite,
-  demo,
-  examples,
-  hasLocalSite,
-  scoped,
-  type Session,
-} from './db'
+import { accounts, createLocalSite, demo, examples, hasLocalSite, scoped, type Session } from './db'
 import { command, Problem, allowed, ensure } from './input'
 import { AnalysisError } from './analysis'
 import { analysisSettings, workspace } from './repository'
@@ -30,6 +21,15 @@ const sign = (userId: string, site: string) =>
 const demoCookie = 'rdif-demo'
 const sessionCookie = 'rdif-session'
 const siteCookie = 'rdif-site'
+const renewed = new WeakSet<NextRequest>()
+function cookieSettings(req: NextRequest) {
+  const secure =
+    remote(req) ||
+    req.nextUrl.protocol === 'https:' ||
+    req.headers.get('x-forwarded-proto') === 'https' ||
+    !!process.env.RAILWAY_ENVIRONMENT
+  return { httpOnly: true, path: '/api', sameSite: 'strict' as const, secure }
+}
 async function validateRequest(req: NextRequest) {
   const edge = await authorizeEdge(req)
   const host = req.headers.get('host')
@@ -62,22 +62,40 @@ export async function session(req: NextRequest, initial = false): Promise<Sessio
     ensure(initial, 'Abre la obra para iniciar la sesión local.', 401)
     return { userId: examples() ? 'field' : 'office' }
   }
-  const token = req.cookies.get(sessionCookie)?.value
-  ensure(token, 'Ingresa con tu cuenta de obra.', 401)
-  const { data, error } = await client().auth.getUser(token)
-  if (error && (!error.status || error.status >= 500))
+  const handle = req.cookies.get(sessionCookie)?.value
+  ensure(handle, 'Ingresa con tu cuenta de obra.', 401)
+  const token = await credentials(handle, client)
+  const { data, error } = await client().auth.getUser(token.access)
+  if (error && (!error.status || error.status >= 500 || error.status === 429))
     throw new Problem('No se pudo verificar la sesión con Supabase. Reintenta.', 503)
-  ensure(data.user && !error, 'Tu sesión venció. Vuelve a ingresar.', 401)
+  ensure(
+    data.user && !error && (!token.id || data.user.id === token.id),
+    'Tu sesión venció. Vuelve a ingresar.',
+    401,
+  )
   matchIdentity(req, data.user.email)
-  if (accounts()) return { ...(await identify(data.user, token)), siteId: req.cookies.get(siteCookie)?.value }
-  return { userId: data.user.id, siteId: req.cookies.get(siteCookie)?.value, storage: client(token) }
+  const actor = accounts()
+    ? await identify(data.user, handle)
+    : { userId: data.user.id, storage: client(token.access) }
+  if (token.renewed) renewed.add(req)
+  return { ...actor, siteId: req.cookies.get(siteCookie)?.value }
 }
 
 export async function withErrors(req: NextRequest, run: () => Promise<Response>) {
   try {
     await validateRequest(req)
     await checkMembership(req)
-    return await run()
+    const response = await run()
+    // Both JSON/NDJSON and direct PDF responses can be the first request after idle time.
+    if (renewed.has(req)) {
+      const cookie = new NextResponse(null)
+      cookie.cookies.set(sessionCookie, req.cookies.get(sessionCookie)!.value, {
+        ...cookieSettings(req),
+        maxAge: lifetime,
+      })
+      response.headers.append('Set-Cookie', cookie.headers.get('Set-Cookie')!)
+    }
+    return response
   } catch (e) {
     let status = 503,
       message = demo()
@@ -147,22 +165,16 @@ async function readCommand(req: NextRequest) {
 
 export async function work(req: NextRequest) {
   const action = req.method === 'POST' ? await readCommand(req) : undefined
-  const secure =
-    remote(req) ||
-    req.nextUrl.protocol === 'https:' ||
-    req.headers.get('x-forwarded-proto') === 'https' ||
-    !!process.env.RAILWAY_ENVIRONMENT
-  const settings = { httpOnly: true, path: '/api', sameSite: 'strict' as const, secure }
+  const settings = cookieSettings(req)
   if (action && accounts())
     allowed(
       req.headers.get('origin') ===
         (remote(req) ? 'https:' : req.nextUrl.protocol) + '//' + req.headers.get('host'),
     )
   if (action?.action === 'logout') {
-    const token = req.cookies.get(sessionCookie)?.value
-    if (accounts() && token)
-      await localTransaction((q) => q('delete from rdif.sessions where digest=$1', [hash(token)]))
-    if (!demo() && token) {
+    const handle = req.cookies.get(sessionCookie)?.value
+    const token = !demo() && handle ? await endSession(handle) : undefined
+    if (token) {
       const { SUPABASE_URL, SUPABASE_PUBLISHABLE_KEY } = process.env
       await fetch(SUPABASE_URL + '/auth/v1/logout?scope=local', {
         method: 'POST',
@@ -208,19 +220,15 @@ export async function work(req: NextRequest) {
       401,
     )
     matchIdentity(req, data.user.email)
-    const token = data.session.access_token
+    const login = await beginSession(data.session)
     const actor = accounts()
-      ? await identify(
-          data.user,
-          token,
-          data.session.expires_at ?? Math.floor(Date.now() / 1000) + data.session.expires_in,
-        )
-      : { userId: data.user.id, storage: client(token) }
-    const response = await openWorkspace(actor, true)
-    response.cookies.set(sessionCookie, data.session.access_token, {
-      ...settings,
-      maxAge: data.session.expires_in,
+      ? await identify(data.user, login.handle, login)
+      : { userId: data.user.id, storage: client(data.session.access_token) }
+    const response = await openWorkspace(actor, true).catch(async (error) => {
+      await endSession(login.handle)
+      throw error
     })
+    response.cookies.set(sessionCookie, login.handle, { ...settings, maxAge: lifetime })
     return response
   }
 

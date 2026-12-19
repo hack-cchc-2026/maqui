@@ -3,14 +3,18 @@ import type { Account } from '../lib/types'
 import { accounts, hash, localTransaction, scoped, type Query, type Session } from './db'
 import { allowed, ensure, type Command } from './input'
 
-export async function identify(user: User, token: string, expires?: number): Promise<Session> {
+export async function identify(
+  user: User,
+  token: string,
+  login?: { sealed: string; expires: number },
+): Promise<Session> {
   allowed(accounts())
   ensure(user.email_confirmed_at && user.email && !user.is_anonymous, 'Confirma tu correo para entrar.', 401)
   const email = user.email.toLowerCase()
   const raw = user.user_metadata?.full_name
   const name = (typeof raw === 'string' && raw.replace(/\p{C}/gu, '').trim().slice(0, 80)) || email
   return localTransaction(async (q) => {
-    if (expires) {
+    if (login) {
       await q('delete from rdif.sessions where expires_at <= now()')
       await q(
         `insert into rdif.accounts(id,email,name) values($1,$2,$3)
@@ -18,9 +22,8 @@ export async function identify(user: User, token: string, expires?: number): Pro
         [user.id, email, name],
       )
       await q(
-        `insert into rdif.sessions(digest,account_id,expires_at) values($1,$2,to_timestamp($3))
-        on conflict(digest) do nothing`,
-        [hash(token), user.id, expires],
+        `insert into rdif.sessions(digest,account_id,expires_at,sealed) values($1,$2,to_timestamp($3),$4)`,
+        [hash(token), user.id, login.expires, login.sealed],
       )
     }
     const [account] = await q<Account>(
@@ -29,7 +32,7 @@ export async function identify(user: User, token: string, expires?: number): Pro
       [user.id, email, hash(token)],
     )
     ensure(account, 'Vuelve a iniciar sesión.', 401)
-    if (expires) {
+    if (login) {
       await q('insert into rdif.installation(owner_id) values($1) on conflict do nothing', [account.id])
       // Solo un ingreso verificado puede consumir las altas pendientes por correo.
       const invitations = await q<{ site_id: string; role: string; can_upload: boolean; invited_by: string }>(

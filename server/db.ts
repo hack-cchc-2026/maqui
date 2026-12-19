@@ -51,8 +51,10 @@ async function initLocal() {
         }
       })
     }
-    if (accounts())
+    if (accounts()) {
       await db.exec(await readFile(join(process.cwd(), 'migrations', '003_local_accounts.sql'), 'utf8'))
+      await db.exec(await readFile(join(process.cwd(), 'migrations', '006_renewable_sessions.sql'), 'utf8'))
+    }
     await db.exec(await readFile(join(process.cwd(), 'migrations', '004_templates.sql'), 'utf8'))
     await db.exec(await readFile(join(process.cwd(), 'migrations', '005_document_pages.sql'), 'utf8'))
     return db
@@ -103,11 +105,22 @@ export function createLocalSite({
 export async function transaction<T>(session: Session, run: (q: Query) => Promise<T>): Promise<T> {
   if (accounts()) allowed(session.account && session.userId === session.account.id)
   if (demo() || accounts()) return localTransaction(run)
-  ensure(
-    process.env.RDIF_MODE === 'supabase' && process.env.DATABASE_URL && session.storage,
-    'Supabase sin configurar.',
-    503,
-  )
+  ensure(process.env.RDIF_MODE === 'supabase' && session.storage, 'Supabase sin configurar.', 503)
+  return cloudTransaction('rdif.user_id', session.userId, run)
+}
+
+// Authentication may only access the row bound to this browser's random key.
+// Site data still requires a Supabase-verified user in a separate transaction.
+export function sessionTransaction<T>(digest: string, run: (q: Query) => Promise<T>) {
+  return accounts() ? localTransaction(run) : cloudTransaction('rdif.session_digest', digest, run)
+}
+
+async function cloudTransaction<T>(
+  setting: 'rdif.user_id' | 'rdif.session_digest',
+  value: string,
+  run: (q: Query) => Promise<T>,
+) {
+  ensure(process.env.RDIF_MODE === 'supabase' && process.env.DATABASE_URL, 'Supabase sin configurar.', 503)
   const sql = (roots.rdifPool ??= postgres(process.env.DATABASE_URL, {
     prepare: false,
     ssl: true,
@@ -118,10 +131,10 @@ export async function transaction<T>(session: Session, run: (q: Query) => Promis
   }))
   return (await sql.begin(async (tx) => {
     const q = cloudQuery(tx)
-    const [identity] = await q<{ role: string }>(
-      `select current_user as role, set_config('rdif.user_id',$1,true)`,
-      [session.userId],
-    )
+    const [identity] = await q<{ role: string }>(`select current_user as role, set_config($1,$2,true)`, [
+      setting,
+      value,
+    ])
     ensure(identity.role === 'rdif_app', 'La conexión de la aplicación requiere el rol rdif_app.', 503)
     return run(q)
   })) as T

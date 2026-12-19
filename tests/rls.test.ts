@@ -5,11 +5,12 @@ import { PGlite } from '@electric-sql/pglite'
 
 // Esto comprueba las reglas SQL, no la infraestructura real de Auth o Storage.
 test('RLS de Supabase en PostgreSQL embebido con esquema simulado de Storage', async () => {
-  const [db, core, security, templates] = await Promise.all([
+  const [db, core, security, templates, sessions] = await Promise.all([
     PGlite.create(),
     readFile('migrations/001_core.sql', 'utf8'),
     readFile('migrations/002_supabase.sql', 'utf8'),
     readFile('migrations/004_templates.sql', 'utf8'),
+    readFile('migrations/006_renewable_sessions.sql', 'utf8'),
   ])
   try {
     await db.exec(`
@@ -27,6 +28,7 @@ test('RLS de Supabase en PostgreSQL embebido con esquema simulado de Storage', a
     await db.exec(core)
     await db.exec(security)
     await db.exec(templates)
+    await db.exec(sessions)
     await db.exec(`
       insert into rdif.sites(id,name) values('robles','Los Robles'),('sur','Parque Sur');
       insert into rdif.members(site_id,id,name,role)
@@ -35,6 +37,19 @@ test('RLS de Supabase en PostgreSQL embebido con esquema simulado de Storage', a
       insert into storage.objects values ('rdif-private','robles/documents/a.pdf'), ('rdif-private','sur/documents/b.pdf');
       set role rdif_app;`)
     assert.equal((await db.query('select * from rdif.sites')).rows.length, 0)
+    await db.exec(
+      "set rdif.session_digest='a'; insert into rdif.sessions values ('a','u',now(),'x'); set rdif.session_digest='b'",
+    )
+    assert.equal((await db.query('select * from rdif.sessions')).rows.length, 0)
+    assert.equal((await db.query('delete from rdif.sessions returning digest')).rows.length, 0)
+    await assert.rejects(() => db.exec("insert into rdif.sessions values ('c','u',now(),'x')"), /security/)
+    await db.exec("set rdif.session_digest='a'")
+    assert.equal((await db.query('select sealed from rdif.sessions for update')).rows.length, 1)
+    await db.exec("update rdif.sessions set sealed='y',expires_at=now()")
+    assert.equal(
+      (await db.query<{ sealed: string }>('delete from rdif.sessions returning sealed')).rows[0].sealed,
+      'y',
+    )
     await db.exec("set rdif.user_id='00000000-0000-0000-0000-000000000001'")
     assert.deepEqual((await db.query('select id from rdif.sites for update')).rows, [{ id: 'robles' }])
     await assert.rejects(() => db.exec("insert into rdif.documents values ('sur','S-101')"), /security/)
