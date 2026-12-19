@@ -101,6 +101,12 @@ const expected = {
   state: z.enum(['draft', 'office', 'admin', 'returned', 'approved', 'issued', 'closed']),
 }
 const role = z.enum(['field', 'office'])
+const textSnapshot = z.string().min(1).max(450000)
+const documentFields = { code: id.toUpperCase(), rev: id.toUpperCase(), title: id, type: id, discipline: id }
+const pdfFile = z
+  .file()
+  .min(5)
+  .max(16 * 1024 * 1024)
 export const command = z.discriminatedUnion('action', [
   z.strictObject({
     action: z.literal('createSite'),
@@ -143,7 +149,13 @@ export const command = z.discriminatedUnion('action', [
   }),
   z.strictObject({ action: z.literal('login'), email: z.email(), password: z.string().min(1).max(1024) }),
   z.strictObject({ action: z.literal('logout'), userId: id.optional(), siteId: id.optional() }),
-  z.strictObject({ action: z.literal(['profile', 'site', 'create', 'dismiss']), ...target }),
+  z.strictObject({ action: z.literal(['profile', 'site', 'dismiss']), ...target }),
+  z.strictObject({
+    action: z.literal('create'),
+    ...target,
+    forward: z.literal(true).optional(),
+    attemptId: z.uuid().optional(),
+  }),
   z.strictObject({ action: z.literal('split'), ...auth, text, requestId: z.uuid() }),
   z.strictObject({ action: z.literal('context'), ...target, text }),
   z.strictObject({
@@ -159,7 +171,7 @@ export const command = z.discriminatedUnion('action', [
     follow: followFields,
   }),
   z.strictObject({ action: z.literal('save'), ...expected, content }),
-  z.strictObject({ action: z.literal(['sign', 'issue']), ...expected }),
+  z.strictObject({ action: z.literal(['sign', 'issue', 'forward']), ...expected }),
   z.strictObject({ action: z.literal(['return', 'close']), ...expected, reason: text }),
   z.strictObject({
     action: z.literal('justify'),
@@ -168,18 +180,19 @@ export const command = z.discriminatedUnion('action', [
     currentIds: z.array(id).min(1).max(64),
   }),
   z.strictObject({
-    action: z.literal('upload'),
-    ...auth,
-    file: z
-      .file()
-      .min(5)
-      .max(16 * 1024 * 1024),
-    code: id.toUpperCase(),
-    rev: id.toUpperCase(),
-    title: id,
-    type: id,
-    discipline: id,
+    action: z.literal('deleteDocument'),
+    ...target,
+    previous: textSnapshot,
+    promote: id.optional(),
   }),
+  z.strictObject({
+    action: z.literal('editDocument'),
+    ...target,
+    previous: textSnapshot,
+    ...documentFields,
+    file: pdfFile.optional(),
+  }),
+  z.strictObject({ action: z.literal('upload'), ...auth, ...documentFields, file: pdfFile }),
 ])
 export type Command = z.infer<typeof command>
 export type Action = Extract<Command, { version: number }>

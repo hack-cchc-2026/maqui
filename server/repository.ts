@@ -1,3 +1,4 @@
+import { requiresHeight } from './vertical'
 import { activeTemplate } from './templates'
 import type { PendingMember, Content, Doc, Event, Issue, Rdi, Topic, Workspace } from '../lib/types'
 import { demo, examples, hash, type Query, type Scope } from './db'
@@ -53,6 +54,39 @@ export async function workspace(ctx: Scope): Promise<Workspace> {
     from rdif.rdis r where site_id=$1 order by updated_at desc`,
     [site.id],
   )
+  // Never silently reuse an old height verdict that predates axis verification.
+  // This only changes the read model for open investigations without a draft.
+  const linked = new Set(data.map((r) => r.issueId))
+  const plans = new Set(docs.filter((d) => /plano|lámina|lamina/i.test(d.type)).map((d) => d.id))
+  for (const issue of issues) {
+    const f = issue.finding
+    if (
+      !f?.verified ||
+      f.heightChecked ||
+      issue.closed ||
+      linked.has(issue.id) ||
+      !requiresHeight(issue.text)
+    )
+      continue
+    if (!f.sources.some((s) => s.kind === 'used' && plans.has(s.docId))) continue
+    issue.finding = {
+      outcome: 'review',
+      subject: 'Altura por comprobar',
+      summary:
+        'La investigación anterior se hizo antes de incorporar la comprobación del eje y los extremos de las cotas.',
+      question: '',
+      pending: 'Pulsa «Volver a investigar» para verificar el corte o la elevación antes de preparar la RDI.',
+      sources: f.sources.map(({ docId, code, rev, page }) => ({
+        docId,
+        code,
+        rev,
+        page,
+        kind: 'consulted',
+        note: 'Referencia anterior pendiente de verificación.',
+      })),
+      actions: [],
+    }
+  }
   const rdis = data.map(({ timeline, updatedAt, issuedAt, folio, ...r }) => {
     const events = timeline.map((t) => t.e)
     const content = r.versions[r.version - 1]

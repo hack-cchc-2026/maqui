@@ -495,3 +495,48 @@
     padding-left: 3px;
   }
 }
+.table:has(.editButton) tr > :last-child {
+  width: 120px;
+}
+.edit {
+  display: grid;
+  gap: 14px;
+  min-width: 0;
+  grid-template-columns: minmax(0, 1fr);
+}
+.pair {
+  display: grid;
+  grid-template-columns: minmax(0, 2fr) minmax(0, 1fr);
+  gap: 12px;
+}
+.editActions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  align-items: center;
+  gap: 10px;
+  border-top: 1px solid var(--line);
+  padding-top: 14px;
+}
+.edit .warning {
+  color: #aa3424;
+  margin-right: auto;
+}
+.edit .delete {
+  background: #aa3424;
+  border-color: #aa3424;
+}
+.edit .delete:hover:enabled {
+  background: #812818;
+}
+@container (max-width:560px) {
+  .table:has(.editButton) tr > :last-child {
+    width: 110px;
+  }
+}
+
+@media (max-width: 480px) {
+  .editActions button:last-child {
+    flex-basis: 100%;
+  }
+}

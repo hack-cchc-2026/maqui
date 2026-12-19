@@ -73,8 +73,8 @@ try {
     mimeType: 'application/pdf',
     buffer,
   })
-  assert.equal(await page.locator('dialog input[name=code]').inputValue(), 'TAL-01')
-  assert.equal(await page.locator('dialog input[name=rev]').inputValue(), 'SR')
+  assert.equal(await page.locator('dialog input[name=code]').inputValue(), 'ARQ-TAL-01')
+  assert.equal(await page.locator('dialog input[name=rev]').inputValue(), '0')
   assert.equal(await page.locator('dialog input[name=type]').inputValue(), 'Plano')
   assert.equal(await page.locator('dialog input[name=discipline]').inputValue(), 'Arquitectura')
   assert.equal((await work()).docs.length, 0)
@@ -98,6 +98,72 @@ try {
   await kit.launch()
   page = await kit.page()
   await verifyDocument(created.site.id, docId)
+  const admin = controls(page)
+  const modal = page.locator('dialog')
+  const edit = () => admin.click(/^Editar o eliminar /)
+  const closed = () => modal.waitFor({ state: 'hidden' })
+  assert.equal(await page.getByRole('button', { name: /Editar o eliminar/ }).count(), 0)
+  const attempt = async (userId, previous) =>
+    page.request.post(kit.url + '/api/work', {
+      headers: { origin: kit.url },
+      data: { action: 'deleteDocument', userId, siteId: created.site.id, id: docId, previous },
+    })
+  assert.equal((await attempt('office', '[]')).status(), 403)
+  await admin.profile('Administración')
+  await admin.click('Documentación')
+  await edit()
+  const old = JSON.stringify([
+    [docId, metadata.code, metadata.rev, metadata.title, metadata.type, metadata.discipline, true, 1],
+  ])
+  const changed = {
+    title: 'Otra planta',
+    rev: 'B',
+    code: 'PL-22',
+    discipline: 'Estructuras',
+    type: 'Referencia',
+  }
+  for (const [key, value] of Object.entries(changed))
+    await modal.locator('input[name=' + key + ']').fill(value)
+  await admin.click('Guardar cambios')
+  await closed()
+  assert.equal((await attempt('admin', old)).status(), 409)
+  assert.deepEqual((await work()).docs, [{ ...changed, id: docId, pages: 1, current: true }])
+  await page.setViewportSize({ width: 390, height: 844 })
+  await edit()
+  assert.ok(await modal.evaluate((el) => el.scrollWidth <= el.clientWidth))
+  await page.screenshot({ path: kit.out + '/editar.png' })
+  pdf.addPage()
+  await modal
+    .locator('input[type=file]')
+    .setInputFiles({ name: 'cambio.pdf', mimeType: 'application/pdf', buffer: Buffer.from(await pdf.save()) })
+  await modal.getByRole('checkbox').check()
+  await admin.click('Guardar cambios')
+  await closed()
+  const updated = (await work()).docs[0]
+  assert.equal(updated.pages, 2)
+  assert.notEqual(updated.id, docId)
+  assert.equal((await page.request.get(kit.url + '/api/file?doc=' + docId)).status(), 404)
+  await admin.click(/^Nueva revisión de /)
+  await modal
+    .locator('input[type=file]')
+    .setInputFiles({ name: 'PL-22.pdf', mimeType: 'application/pdf', buffer })
+  await modal.locator('input[name=rev]').fill('C')
+  await admin.click('Guardar revisión')
+  await closed()
+  await edit()
+  await admin.click('Eliminar')
+  await modal.locator('select').selectOption(updated.id)
+  await admin.click('Eliminar definitivamente')
+  await closed()
+  assert.deepEqual((await work()).docs, [updated])
+  await edit()
+  await admin.click('Eliminar')
+  await admin.click('Volver')
+  assert.equal((await work()).docs.length, 1)
+  await admin.click('Eliminar')
+  await admin.click('Eliminar definitivamente')
+  await closed()
+  assert.deepEqual((await work()).docs, [])
   console.log('Obra sin ejemplos y PDF original verificados tras recargar y reiniciar.')
 } catch (error) {
   if (page && !page.isClosed()) await page.screenshot({ path: kit.out + '/empty-error.png', fullPage: true })

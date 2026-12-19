@@ -171,14 +171,6 @@
   border-top: 1px solid var(--line);
   padding-block: 12px;
 }
-.teamButton {
-  flex-shrink: 0;
-}
-@media (max-width: 1170px) {
-  button.teamButton {
-    display: none;
-  }
-}
 @media (max-width: 500px) {
   .member {
     grid-template-columns: auto 1fr;

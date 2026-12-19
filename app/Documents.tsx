@@ -2,6 +2,7 @@ import { requestPage, paintRaster } from './raster'
 import { useEffect, useRef, useState } from 'react'
 import {
   Download,
+  PencilLine,
   Folder,
   FolderOpen,
   Upload,
@@ -19,6 +20,7 @@ import {
   RotateCcw,
 } from 'lucide-react'
 import { MAX_DOCUMENT_PAGES } from '../lib/document-limits'
+import { displayRevision } from '../lib/revision'
 import { canUploadDocuments, type Doc, type Rect, type Workspace } from '../lib/types'
 import { clean, docItem, SearchBox, type Item } from './common'
 import css from './Documents.module.css'
@@ -147,10 +149,12 @@ export function Docs({
   w,
   open,
   upload,
+  edit,
 }: {
   w: Workspace
   open: (items: Item[]) => void
   upload: (d?: Doc) => void
+  edit: (d: Doc) => void
 }) {
   const [q, setQ] = useState('')
   const [folder, setFolder] = useState('')
@@ -194,7 +198,9 @@ export function Docs({
     (d) =>
       (status === 'all' || d.current === (status === 'current')) &&
       (!type || type === d.type) &&
-      clean([d.code, d.title, d.discipline, d.type, d.rev].join(' ')).includes(clean(q.trim())),
+      clean([d.code, d.title, d.discipline, d.type, displayRevision(d.rev)].join(' ')).includes(
+        clean(q.trim()),
+      ),
   )
   const folders = unique(docs.map((d) => d.discipline))
   const visible = filtered
@@ -202,8 +208,11 @@ export function Docs({
     .sort(
       (a, b) =>
         (descending ? -1 : 1) *
-        ((sort === 'pages' ? a.pages - b.pages : collator.compare(a[sort], b[sort])) ||
-          collator.compare(a.code, b.code)),
+        ((sort === 'pages'
+          ? a.pages - b.pages
+          : sort === 'rev'
+            ? collator.compare(displayRevision(a.rev), displayRevision(b.rev))
+            : collator.compare(a[sort], b[sort])) || collator.compare(a.code, b.code)),
     )
   const selected = selection.flatMap((id) => docs.filter((d) => d.id === id))
   const reset = () => {
@@ -212,8 +221,10 @@ export function Docs({
     setType('')
     setStatus('current')
   }
-  const toggle = (id: string) =>
-    select((old) => (old.includes(id) ? old.filter((v) => v !== id) : [...old, id].slice(0, 2)))
+  const toggle = (id: string) => {
+    const ids = selected.map((d) => d.id)
+    select(ids.includes(id) ? ids.filter((v) => v !== id) : [...ids, id].slice(0, 2))
+  }
   const headings = { code: 'Código', title: 'Nombre', rev: 'Rev.', pages: 'Págs.' }
   const keys = Object.keys(headings) as (keyof typeof headings)[]
   const direction = descending ? 'descending' : 'ascending'
@@ -222,7 +233,7 @@ export function Docs({
     reverse(key === sort ? !descending : key === 'pages')
     setSort(key)
   }
-  const label = (d: Doc) => d.code + ' · Rev. ' + d.rev
+  const label = (d: Doc) => d.code + ' · Rev. ' + displayRevision(d.rev)
   const check = (d: Doc) => (
     <input
       type="checkbox"
@@ -234,6 +245,17 @@ export function Docs({
   )
   const actions = (d: Doc) => (
     <div className={css.actions}>
+      {w.user.role === 'admin' && w.mode !== 'supabase' && (
+        <button
+          className={css.editButton}
+          type="button"
+          onClick={() => edit(d)}
+          title="Editar o eliminar"
+          aria-label={'Editar o eliminar ' + label(d)}
+        >
+          <PencilLine />
+        </button>
+      )}
       {d.current && canUpload && (
         <button onClick={() => upload(d)} title="Nueva revisión" aria-label={'Nueva revisión de ' + d.code}>
           <FileUp />
@@ -242,7 +264,7 @@ export function Docs({
       )}
       <a
         href={docItem(d).url}
-        download={d.code + '-' + d.rev + '.pdf'}
+        download={d.code + '-' + displayRevision(d.rev) + '.pdf'}
         aria-label={'Descargar ' + label(d)}
         title="Descargar PDF"
       >
@@ -256,7 +278,7 @@ export function Docs({
       <span>
         <b>{d.title}</b>
         <small>
-          {d.code} · {d.type} · {d.discipline} · Rev. {d.rev} · {d.pages} pág.
+          {d.code} · {d.type} · {d.discipline} · Rev. {displayRevision(d.rev)} · {d.pages} pág.
         </small>
         {!d.current && <em>Anterior</em>}
       </span>
@@ -372,7 +394,7 @@ export function Docs({
                   onClick={() => toggle(d.id)}
                   aria-label={'Quitar ' + label(d)}
                 >
-                  {d.code} · {d.rev}
+                  {d.code} · {displayRevision(d.rev)}
                   <X />
                 </button>
               ))}
@@ -449,7 +471,7 @@ export function Docs({
                       </td>
                       <td>
                         <span className={css.sr}>Rev. </span>
-                        {d.rev}
+                        {displayRevision(d.rev)}
                       </td>
                       <td>{d.pages}</td>
                       <td>{actions(d)}</td>

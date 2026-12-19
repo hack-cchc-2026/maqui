@@ -1,7 +1,11 @@
+import { seriesState } from '../lib/document-edit'
 import { canFollow, followEvent } from '../lib/rdi-form'
 import { rememberAnswer } from './context'
 import { MAX_DOCUMENT_PAGES } from '../lib/document-limits'
-import { canUploadDocuments } from '../lib/types'
+import { canReviewInOffice, canUploadDocuments } from '../lib/types'
+import { proposal } from '../lib/proposal'
+import { displayRevision } from '../lib/revision'
+import { requestMetadata } from './request-metadata'
 import { isDeepStrictEqual } from 'node:util'
 import type { Issue, Workspace, Rdi, Crop } from '../lib/types'
 import { allowed, ensure, Problem, type Command } from './input'
@@ -14,7 +18,8 @@ import { activeTemplate, changeTemplate, renderForSite } from './templates'
 import { inspectPdf } from './pdf'
 import { indexPdf } from './document-index'
 
-export type ResponseData = Workspace & { focus?: string; ids?: string[] }
+type Extras = { focus?: string; ids?: string[]; createdFromProposal?: true }
+export type ResponseData = Workspace & Extras
 const oneCase = 'Delimita una sola problemática por RDI antes de continuar.'
 function openIssue(w: Workspace, id: string) {
   const issue = w.issues.find((i) => i.id === id)
@@ -97,7 +102,13 @@ async function research(
         422,
       )
     await ctx.q('update rdif.issues set research_id=$3 where site_id=$1 and id=$2', [w.site.id, id, token])
-    return { issue, docs, issued: w.rdis.filter((r) => r.state === 'issued'), crop }
+    return {
+      issue,
+      docs,
+      issued: w.rdis.filter((r) => r.state === 'issued'),
+      crop,
+      hasDraft: w.rdis.some((r) => r.issueId === id),
+    }
   })
   report?.('Obra y permisos verificados · ' + input.docs.length + ' revisiones vigentes')
   const finding = await analyze({
@@ -108,6 +119,17 @@ async function research(
       return researchFile(session, docId)
     },
   })
+  // A quick draft can exist before Luna has selected its evidence. Offer the
+  // specialty with the proposal, without editing a version already under review.
+  if (input.hasDraft && finding.verified && finding.outcome === 'new') {
+    const cited = new Set(finding.sources.filter((s) => s.kind === 'used').map((s) => s.docId))
+    const fields = await requestMetadata(
+      input.docs.filter((d) => cited.has(d.id)),
+      finding.sources,
+      (docId) => researchFile(session, docId),
+    )
+    if (fields.disciplines) finding.planDisciplines = fields.disciplines
+  }
   await scoped(session, true, async (ctx) => {
     const w = await workspace(ctx)
     openIssue(w, id)
@@ -126,7 +148,15 @@ async function research(
         422,
       )
       ensure(
-        w.docs.some((d) => d.id === s.docId && d.current),
+        w.docs.some(
+          (d) =>
+            d.id === s.docId &&
+            d.current &&
+            isDeepStrictEqual(
+              d,
+              input.docs.find((old) => old.id === d.id),
+            ),
+        ),
         'Cambió un plano durante la investigación. Vuelve a investigar.',
       )
     }
@@ -183,11 +213,23 @@ function checkEdit(content: Rdi['content'], issue: Issue, previous: Rdi) {
 }
 
 type Transition = ReturnType<typeof advance>
+function requireOffice(w: Workspace, r: Rdi) {
+  ensure(
+    canReviewInOffice(w.members, r.author),
+    'Asigna un integrante activo de Oficina Técnica en Equipo antes de derivar la RDI.',
+  )
+}
+
 async function transition(ctx: Scope, w: Workspace, input: Extract<Command, { version: number }>) {
   const r = record(w, input.id)
   const issue = w.issues.find((i) => i.id === r.issueId)!
   const { q, site, user } = ctx
   if (input.action === 'save') checkEdit(input.content, issue, r)
+  if (
+    input.action === 'forward' ||
+    (input.action === 'return' && r.author.role === 'admin' && user.role === 'admin')
+  )
+    requireOffice(w, r)
   let folio: string | undefined
   if (input.action === 'issue') {
     const [number] = await q<{ next_folio: number }>('select next_folio from rdif.sites where id=$1', [
@@ -229,6 +271,21 @@ async function transition(ctx: Scope, w: Workspace, input: Extract<Command, { ve
   await persist(q, site.id, next, r, ack, pdfId)
 }
 
+// Resolve optional form defaults before taking the write lock. Use only
+// the stored finding and authorized files, also for older investigations.
+async function draftDefaults(session: Session, id: string) {
+  const snapshot = await scoped(session, false, async (ctx) => {
+    const w = await workspace(ctx)
+    if (w.rdis.some((r) => r.issueId === id)) return
+    const issue = openIssue(w, id)
+    return { docs: w.docs, finding: issue.finding }
+  })
+  if (!snapshot) return
+  const sources = snapshot.finding?.verified ? snapshot.finding.sources : []
+  const fields = await requestMetadata(snapshot.docs, sources, (docId) => researchFile(session, docId))
+  return { ...snapshot, fields }
+}
+
 export async function execute(
   session: Session,
   input: Command,
@@ -243,9 +300,10 @@ export async function execute(
     await research(session, input.id, input.crop, report, input.attemptId)
     return scoped(session, false, workspace)
   }
+  const defaults = input.action === 'create' ? await draftDefaults(session, input.id) : undefined
   return scoped(session, true, async (ctx) => {
     const { q, site, user } = ctx
-    const extra: { ids?: string[]; focus?: string } = {}
+    const extra: Extras = {}
     switch (input.action) {
       case 'follow': {
         allowed(canFollow(user.role))
@@ -272,22 +330,17 @@ export async function execute(
       case 'split':
         extra.ids = await separate(ctx, input.text, input.requestId)
         break
+      case 'editDocument':
+      case 'deleteDocument':
+        await manageDocument(ctx, input)
+        break
       case 'upload': {
         allowed(canUploadDocuments(user))
         const { code, rev, title, type, discipline, file } = input
-        const bytes = new Uint8Array(await file.arrayBuffer())
-        ensure(Buffer.from(bytes.subarray(0, 5)).toString() === '%PDF-', 'El archivo debe ser un PDF.', 422)
-        const info = await inspectPdf(bytes, 1).catch(() => {
-          throw new Problem(
-            `No se pudo leer el PDF. Revisa que no tenga contraseña y tenga hasta ${MAX_DOCUMENT_PAGES} páginas.`,
-            422,
-          )
-        })
-        // Calienta el índice local sin impedir la carga de documentos escaneados.
-        await indexPdf(bytes).catch(() => [])
+        const { bytes, pages } = await checkedPdf(file)
         await addDocument(
           ctx,
-          { id: crypto.randomUUID(), code, rev, title, type, discipline, pages: info.pages, current: true },
+          { id: crypto.randomUUID(), code, rev, title, type, discipline, pages, current: true },
           bytes,
         )
         break
@@ -296,13 +349,60 @@ export async function execute(
       case 'context':
       case 'dismiss': {
         const w = await workspace(ctx)
-        const issue = openIssue(w, input.id)
         const current = w.rdis.find((r) => r.issueId === input.id)
+        if (input.action === 'create' && input.forward) allowed(user.role === 'admin')
+        // A repeated creation after the handoff can reopen the same record, never reroute it.
+        if (input.action === 'create' && current && current.author.id === user.id) {
+          ensure(!['issued', 'closed'].includes(current.state), 'La investigación ya se cerró.')
+          if (input.forward)
+            ensure(current.state === 'office', 'La RDI ya existe. Abre la ficha para revisar su estado.')
+          extra.focus = current.id
+          break
+        }
+        const issue = openIssue(w, input.id)
         if (input.action === 'create') {
           if (current) extra.focus = current.id
           else {
             ensure(split(issue.text).length === 1, oneCase, 422)
-            const r = draft(issue, user)
+            let r = draft(issue, user)
+            if (
+              defaults &&
+              isDeepStrictEqual(defaults.docs, w.docs) &&
+              isDeepStrictEqual(defaults.finding, issue.finding)
+            ) {
+              const { disciplines, projectId } = defaults.fields
+              if (disciplines) r.content.disciplines = disciplines
+              if (projectId) r.content.form = { projectId }
+            }
+            if (input.attemptId) {
+              const f = issue.finding
+              ensure(
+                f?.attemptId === input.attemptId && f.outcome === 'new' && f.verified,
+                'El resultado de Luna cambió. Actualiza la investigación antes de crear la RDI.',
+              )
+              // Populate from the stored finding, never from client-supplied citations.
+              const content = proposal(issue, r.content, f)
+              checkEdit(content, issue, r)
+              r.content = content
+              r.versions = [content]
+              extra.createdFromProposal = true
+            }
+            if (input.forward) {
+              requireOffice(w, r)
+              r = advance(
+                r,
+                user,
+                {
+                  action: 'forward',
+                  id: r.id,
+                  userId: user.id,
+                  siteId: site.id,
+                  version: r.version,
+                  state: r.state,
+                },
+                issue,
+              )!.next
+            }
             await persist(q, site.id, r)
             extra.focus = r.id
           }
@@ -350,7 +450,7 @@ export async function download(session: Session, kind: 'doc' | 'rdi' | 'preview'
         [site.id, id],
       )
       ensure(d, 'No se encontró esta revisión.', 404)
-      return { name: d.code + '-' + d.rev, bytes: await readFileBytes(ctx, id) }
+      return { name: d.code + '-' + displayRevision(d.rev), bytes: await readFileBytes(ctx, id) }
     }
     const w = await workspace(ctx)
     const r = record(w, id)
@@ -373,4 +473,115 @@ export async function download(session: Session, kind: 'doc' | 'rdi' | 'preview'
     ensure(f, 'Este documento aún no se emite.', 404)
     return { name: r.folio!, bytes: await readFileBytes(ctx, f.pdf_id) }
   })
+}
+
+async function checkedPdf(file: File) {
+  const bytes = new Uint8Array(await file.arrayBuffer())
+  ensure(Buffer.from(bytes.subarray(0, 5)).toString() === '%PDF-', 'El archivo debe ser un PDF.', 422)
+  const info = await inspectPdf(bytes, 1).catch(() => {
+    throw new Problem(
+      `No se pudo leer el PDF. Revisa que no tenga contraseña y tenga hasta ${MAX_DOCUMENT_PAGES} páginas.`,
+      422,
+    )
+  })
+  // Calienta el índice local sin impedir la carga de documentos escaneados.
+  await indexPdf(bytes).catch(() => [])
+
+  return { bytes, pages: info.pages }
+}
+
+async function manageDocument(
+  ctx: Scope,
+  input: Extract<Command, { action: 'editDocument' | 'deleteDocument' }>,
+) {
+  const { q, site, user } = ctx
+  allowed(user.role === 'admin')
+  ensure(!ctx.storage, 'La gestión de archivos está habilitada en la instalación local.', 403)
+  const docs = await documents(ctx)
+  const doc = docs.find((d) => d.id === input.id)
+  ensure(
+    doc && seriesState(docs, doc.code) === input.previous,
+    'El documento cambió. Cierra esta ventana y vuelve a abrirlo.',
+  )
+  const other = docs.filter((d) => d.code === doc.code && d.id !== doc.id)
+  const key = [site.id, doc.id]
+  const rename = input.action === 'editDocument' && input.code !== doc.code
+  if (
+    input.action === 'deleteDocument' ||
+    input.file ||
+    rename ||
+    displayRevision(input.rev) !== displayRevision(doc.rev)
+  ) {
+    const cited = await q(
+      `select r.id from rdif.revisions r where r.site_id=$1
+      and (r.id=$2 or ($3::boolean and r.code=$4))
+      and (exists(select 1 from rdif.citations c where c.site_id=r.site_id and c.revision_id=r.id)
+      or exists(select 1 from rdif.issues i where i.site_id=r.site_id and
+        i.finding->'sources' @> jsonb_build_array(jsonb_build_object('docId',r.id)))) limit 1`,
+      [...key, rename, doc.code],
+    )
+    ensure(
+      !cited.length,
+      'Una investigación o RDI cita esta fuente. Conserva el código, la revisión y el PDF. Para cambiar el archivo usa Nueva revisión.',
+    )
+  }
+  async function remove() {
+    await q('delete from rdif.library where site_id=$1 and revision_id=$2', key)
+    await q('delete from rdif.revisions where site_id=$1 and id=$2', key)
+    await q('delete from rdif.files where site_id=$1 and id=$2', key)
+  }
+  if (input.action === 'deleteDocument') {
+    if (doc.current && other.length)
+      ensure(
+        other.some((d) => d.id === input.promote),
+        'Elige la revisión que quedará vigente.',
+        422,
+      )
+    else ensure(!input.promote, 'La selección de revisión no corresponde.', 422)
+    await remove()
+    if (input.promote)
+      await q('update rdif.revisions set current=true where site_id=$1 and id=$2', [site.id, input.promote])
+  } else {
+    const { title, type, discipline, code, file } = input
+    const rev = displayRevision(input.rev)
+    ensure(
+      !other.some((d) => displayRevision(d.rev).toUpperCase() === rev),
+      'Ya existe esa revisión del documento.',
+    )
+    if (rename) {
+      ensure(!docs.some((d) => d.code.toUpperCase() === code), 'El código ya pertenece a otro documento.')
+      await q('insert into rdif.documents(site_id,code) values($1,$2) on conflict do nothing', [
+        site.id,
+        code,
+      ])
+      await q('update rdif.revisions set code=$3 where site_id=$1 and code=$2', [site.id, doc.code, code])
+    }
+    if (file) {
+      const { bytes, pages } = await checkedPdf(file)
+      await remove()
+      await addDocument(
+        ctx,
+        { id: crypto.randomUUID(), code, rev, title, type, discipline, pages, current: doc.current },
+        bytes,
+      )
+    } else {
+      await q('update rdif.revisions set rev=$3,title=$4,type=$5,discipline=$6 where site_id=$1 and id=$2', [
+        ...key,
+        rev === displayRevision(doc.rev) ? doc.rev : rev,
+        title,
+        type,
+        discipline,
+      ])
+      if (type === 'Referencia')
+        await q(
+          `insert into rdif.library(site_id,revision_id,scope) values($1,$2,$3)
+        on conflict(site_id,revision_id) do update set scope=excluded.scope`,
+          [...key, 'Referencia · ' + discipline],
+        )
+      else if (doc.type === 'Referencia')
+        await q('delete from rdif.library where site_id=$1 and revision_id=$2', key)
+    }
+  }
+  if (rename || (!other.length && input.action === 'deleteDocument'))
+    await q('delete from rdif.documents where site_id=$1 and code=$2', [site.id, doc.code])
 }

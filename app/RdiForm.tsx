@@ -31,6 +31,7 @@ export function RequestForm({
 }) {
   function field(key: Exclude<keyof RequestFields, 'priority' | 'impacts'>, type = 'text') {
     const attrs = {
+      name: key,
       value: form[key] ?? '',
       onChange: (e: React.ChangeEvent<HTMLInputElement | HTMLTextAreaElement>) =>
         change({ ...form, [key]: e.target.value }),
@@ -55,15 +56,14 @@ export function RequestForm({
   }
   return (
     <details className={css.panel}>
-      <summary>Datos de emisión y contrato</summary>
+      <summary>Datos de emisión</summary>
       <fieldset disabled={!editable}>
         <legend>A.1 · Identificación</legend>
         <div className={css.grid}>
           {field('company')}
           {field('projectId')}
-          {field('contract')}
-          {field('contractId')}
         </div>
+        <small>Confirma el ID del proyecto en las bases técnicas. Si no consta, déjalo vacío.</small>
         {field('references', 'notes')}
       </fieldset>
       <fieldset disabled={!editable}>

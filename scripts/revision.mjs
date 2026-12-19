@@ -16,8 +16,11 @@ try {
     assert.match(await result.innerText(), outcome)
   }
   await field('Observación de terreno').fill(openingExample)
-  await click('Crear borrador ahora')
+  await click('Investigar antecedentes')
   await see(/200 mm/)
+  await click('Crear RDI')
+  if (profile === 'luna') await click('Revisar borrador')
+  await field('Asunto').waitFor()
   if (profile === 'offline') {
     await click('Comparar láminas')
     await click('Ocultar marcas')
@@ -34,10 +37,10 @@ try {
       .getByText(/Recorte humano · pág/)
       .first()
       .waitFor()
+    await click('Revisar propuesta')
+    await click('Aceptar propuesta')
+    await p.locator('dialog').waitFor({ state: 'hidden' })
   }
-  await click('Revisar propuesta')
-  await click('Aceptar propuesta')
-  await p.locator('dialog').waitFor({ state: 'hidden' })
   await sign()
   await switchTo('Diego Muñoz')
   const subject = await field('Asunto').inputValue()
@@ -79,7 +82,8 @@ try {
     await field('Observación de terreno').fill(
       '¿Qué material de piso se especificó para el baño del depto. 304 en el piso 3 de la torre B?',
     )
-    await click('Crear borrador ahora')
+    await click('Investigar antecedentes')
+    await click('Crear RDI igualmente')
     await click('Revisar propuesta')
     await click('Aceptar propuesta')
     await p.locator('dialog').waitFor({ state: 'hidden' })

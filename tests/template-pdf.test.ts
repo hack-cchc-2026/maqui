@@ -35,6 +35,8 @@ const template: Template = {
   name: 'Formulario',
   style: 'formal',
   boxes: [
+    { field: 'text', rect: [0.1, 0.65, 0.8, 0.05] },
+    { field: 'element', rect: [0.1, 0.75, 0.8, 0.05] },
     { field: 'subject', rect: [0.1, 0.2, 0.8, 0.05] },
     { field: 'question', rect: [0.1, 0.3, 0.3, 0.03] },
     { field: 'sources', rect: [0.1, 0.4, 0.8, 0.08] },
@@ -60,7 +62,7 @@ const rdi: Rdi = {
     location: 'Baño',
     disciplines: 'Arquitectura',
     element: 'Ventana',
-    background: '',
+    background: 'La observación informa una diferencia entre medidas.',
     pending: '',
     question: 'Medida en obra gruesa. '.repeat(100) + '¿Cuánto mide?',
     sources: [{ code: 'A-102', docId: 'd', rev: '04', page: 3, kind: 'used', note: 'Detalle de ventana' }],
@@ -75,7 +77,10 @@ test('Vista previa sin acciones del original y con consulta íntegra en el anexo
   const { text, pages } = await inspectPdf(result, 1)
   assert.match(text, /Vista previa/)
   assert.match(text, /Vano del baño/)
-  assert.match(text, /Ver anexo/)
+  assert.match(text, /Se observó una diferencia entre medidas/)
+  assert.doesNotMatch(text, /Revisar apertura|Ventana|La observación/)
+  assert.match(text, /Campo completo en la ficha/)
+  assert.doesNotMatch(text, /Ver anexo/)
   assert.doesNotMatch(text, /Empresa|Medida/)
   assert.ok(pages >= 3)
   const annex = []

@@ -1,3 +1,4 @@
+import { displayRevision } from '../lib/revision'
 import { RequestForm, Attachments, FollowPanel, FollowInfo } from './RdiForm'
 import { describeForm } from '@/lib/rdi-form'
 import formCss from './RdiForm.module.css'
@@ -15,7 +16,6 @@ import {
   CheckCircle2,
   CircleAlert,
   ExternalLink,
-  FilePlus2,
   FileText,
   GitCompareArrows,
   History,
@@ -26,6 +26,7 @@ import {
   ShieldCheck,
 } from 'lucide-react'
 import type { Content, Finding, Issue, Rdi, Source, Workspace } from '@/lib/types'
+import { needsReferral, officePrepares } from '@/lib/types'
 import {
   type Item,
   fields,
@@ -51,7 +52,7 @@ export function Sources({ sources, show }: { sources: Source[]; show: (items: It
     return (
       <button className={'source ' + s.kind} key={s.docId + index} onClick={() => show([sourceItem(s)])}>
         <b>
-          {s.code} · Rev. {s.rev} · pág. {s.page} <ExternalLink />
+          {s.code} · Rev. {displayRevision(s.rev)} · pág. {s.page} <ExternalLink />
         </b>
         {s.value && <strong>{s.value}</strong>}
         <span>{s.note}</span>
@@ -80,7 +81,7 @@ export function Sources({ sources, show }: { sources: Source[]; show: (items: It
             {used.map((s, i) => {
               if (!s.attached || !s.rect) return null
               const item = sourceItem(s)
-              const caption = s.code + ' · Rev. ' + s.rev + ' · pág. ' + s.page
+              const caption = s.code + ' · Rev. ' + displayRevision(s.rev) + ' · pág. ' + s.page
               return (
                 <button
                   type="button"
@@ -107,7 +108,7 @@ export function Sources({ sources, show }: { sources: Source[]; show: (items: It
                     marks={s.marks}
                   />
                   <span className={result.detailFooter}>
-                    <b>{s.code}</b> · Rev. {s.rev} · pág. {s.page}
+                    <b>{s.code}</b> · Rev. {displayRevision(s.rev)} · pág. {s.page}
                   </span>
                 </button>
               )
@@ -140,7 +141,7 @@ export function Sources({ sources, show }: { sources: Source[]; show: (items: It
                               {s.code} <ExternalLink aria-hidden />
                             </b>
                             <small>
-                              Rev. {s.rev} · pág. {s.page}
+                              Rev. {displayRevision(s.rev)} · pág. {s.page}
                             </small>
                           </span>
                         </button>
@@ -193,6 +194,28 @@ const seconds = (ms: number) =>
       ? (ms / 1000).toFixed(2).replace('.', ',') + ' s'
       : (ms / 1000).toFixed(1).replace('.', ',') + ' s'
 
+function TokenCount({ usage }: { usage: NonNullable<Finding['usage']> }) {
+  const n = usage.calls.length
+  const calls = n === 1 ? '1 llamada' : n + ' llamadas'
+  const format = (tokens: number) => tokens.toLocaleString('es-CL')
+  if (n && !usage.calls.some((c) => c.total !== undefined))
+    return <p>El proveedor no informó el consumo de tokens · {calls}</p>
+  return (
+    <p>
+      <b>
+        {format(usage.total)} tokens{usage.complete ? '' : ' (parcial)'}
+      </b>{' '}
+      · {calls}
+      {usage.complete && n > 0 && (
+        <>
+          {' '}
+          · {format(usage.input)} de entrada y {format(usage.output)} de salida
+        </>
+      )}
+    </p>
+  )
+}
+
 function StageTimes({ timing }: { timing: NonNullable<Finding['timing']> }) {
   return (
     <div className="stage-times">
@@ -226,6 +249,7 @@ export function Findings({
   limit,
   match,
   actions,
+  createActions,
   readOnly = false,
 }: {
   issue: Issue
@@ -238,9 +262,11 @@ export function Findings({
   error?: string
   match: (id: string) => void
   actions?: ReactNode
+  createActions?: ReactNode
   readOnly?: boolean
 }) {
   const canRetry = limit !== 'catalog' && limit !== 'history'
+  const reference = error?.match(/ Referencia (LUNA-[A-F0-9]{10})\.$/)
   const f = issue.finding
   const OutcomeIcon =
     f &&
@@ -279,9 +305,14 @@ export function Findings({
             <b className="result-label">
               <CircleAlert aria-hidden="true" /> Investigación incompleta
             </b>
-            <p>{error}</p>
-            {limit && <small>Tu observación se conserva. Este intento no generó una propuesta nueva.</small>}
-            {limit && activity.length > 0 && (
+            <p>{reference ? error.slice(0, reference.index) : error}</p>
+            {reference && (
+              <p>
+                Referencia <code>{reference[1]}</code>
+              </p>
+            )}
+            <small>Tu observación se conserva. Este intento no generó una propuesta nueva.</small>
+            {activity.length > 0 && (
               <details>
                 <summary>Actividad antes de la interrupción</summary>
                 <ul>
@@ -348,10 +379,12 @@ export function Findings({
               <b>Información pendiente</b> · {f.pending}
             </p>
           )}
+          {createActions}
           <Sources show={show} sources={f.sources} />
           {(f.actions.length > 0 || f.timing) && (
             <details>
               <summary>Actividad de la investigación</summary>
+              {f.usage && <TokenCount usage={f.usage} />}
               {f.timing && <StageTimes timing={f.timing} />}
               <ul>
                 {f.actions.map((a, i) => (
@@ -363,6 +396,7 @@ export function Findings({
         </>
       )}
       {!f && !busy && !error && <p>La observación está registrada. Aún falta verificar los antecedentes.</p>}
+      {!f && createActions}
       {!readOnly && !busy && (
         <div className="actions">
           {f?.outcome !== 'missing' && (
@@ -387,7 +421,6 @@ export function Interview({
   active,
   w,
   select,
-  create,
   context,
   dismiss,
   open,
@@ -397,7 +430,6 @@ export function Interview({
   active: Issue
   w: Workspace
   select: (id: string) => void
-  create: (id: string) => void
   context: (i: Issue) => void
   dismiss: (i: Issue) => void
   open: (r: Rdi) => void
@@ -429,21 +461,10 @@ export function Interview({
                 </span>
               ) : (
                 <div className="actions">
-                  {r ? (
+                  {r && (
                     <button className="primary" onClick={() => open(r)}>
                       {statuses[r.state]} <ArrowRight />
                     </button>
-                  ) : (
-                    w.user.role !== 'admin' && (
-                      <button className="primary" onClick={() => create(i.id)}>
-                        <FilePlus2 />
-                        {issues.length > 1
-                          ? 'Crear RDI para este problema'
-                          : i.finding && i.finding.outcome !== 'new'
-                            ? 'Crear RDI igualmente'
-                            : 'Crear RDI'}
-                      </button>
-                    )
                   )}
                   {!r && (
                     <button className="secondary" onClick={() => dismiss(i)}>
@@ -504,7 +525,9 @@ export function Editor({
   const me = task(r, w.user)
   const complete = r.state === 'issued' || r.state === 'closed'
   const admin = w.user.role === 'admin'
-  const canChange = me && (admin || ['draft', 'returned'].includes(r.state))
+  const canChange = me && (admin || officePrepares(r) || ['draft', 'returned'].includes(r.state))
+  const forward = needsReferral(r) || (admin && r.author.role === 'admin' && dirty)
+  const toOffice = admin && r.author.role === 'admin'
   const returned = r.events.findLast((e) => e.action === 'Devolución')
   const [tab, setTab] = useState<'edit' | 'evidence' | 'route'>('edit')
   const offsets = useRef<Partial<Record<typeof tab, number>>>({})
@@ -516,6 +539,7 @@ export function Editor({
   }
   function input(k: Key, lines = 0) {
     const shared = {
+      name: k,
       value: data[k],
       maxLength: 5000,
       readOnly: !editable,
@@ -554,9 +578,10 @@ export function Editor({
           </a>
         )}
       </div>
-      {r.state === 'returned' && (
+      {(r.state === 'returned' ||
+        (officePrepares(r) && returned?.by.role === 'admin' && returned.version === r.version)) && (
         <div className="notice warning">
-          <b>Devuelta a {r.author.name}</b> {returned?.reason}
+          <b>Devuelta a {officePrepares(r) ? 'Oficina Técnica' : r.author.name}</b> {returned?.reason}
         </div>
       )}
       {r.alerts.length > 0 && !complete && (
@@ -568,7 +593,7 @@ export function Editor({
           {r.alerts.map(({ cited, current }) => (
             <div className="bar wrap" key={cited.id}>
               <span>
-                {cited.code} · citada {cited.rev} · vigente {current.rev}
+                {cited.code} · citada {displayRevision(cited.rev)} · vigente {displayRevision(current.rev)}
               </span>
               <button className="link" onClick={() => show([docItem(cited), docItem(current)])}>
                 Comparar revisiones
@@ -618,11 +643,7 @@ export function Editor({
           )}
           <div className={formCss.sub}>A · Solicitud de información</div>
           {input('subject')}
-          <div className="half">
-            {input('element')}
-            {input('disciplines')}
-          </div>
-          {input('location')}
+          {input('disciplines')}
           <RequestForm
             r={r}
             site={w.site.name}
@@ -631,7 +652,10 @@ export function Editor({
             change={(form) => change({ ...data, form })}
           />
           <div className={formCss.sub}>A.4 · Descripción y consulta</div>
-          {input('text', 3)}
+          <small className="muted">
+            Describe los hechos y las fuentes en tercera persona. La observación original se conserva en la
+            investigación.
+          </small>
           {input('background', 4)}
           {data.sources.length ? (
             <>
@@ -646,7 +670,7 @@ export function Editor({
             <p className="muted">Sin respaldos incorporados. La información sigue por verificar.</p>
           )}
           {input('question', 3)}
-          {input('pending', 2)}
+          {data.pending && <small className="muted">Pendiente de revisión interna · {data.pending}</small>}
           <Attachments form={data.form} editable={editable} change={(form) => change({ ...data, form })} />
           <div className={formCss.sub}>A.7 y A.8 · Firmas y toma de conocimiento</div>
           <p className="muted">
@@ -659,23 +683,32 @@ export function Editor({
             <div className="bottom">
               {me ? (
                 <>
+                  {forward && (
+                    <p className="muted">
+                      Oficina Técnica debe revisar y firmar esta versión antes de la aprobación final.
+                    </p>
+                  )}
                   <div className="actions">
                     {editable && (
                       <button className="secondary" disabled={!dirty || !enabled} onClick={save}>
                         Guardar cambios
                       </button>
                     )}
-                    {r.state === 'admin' || r.state === 'office' || r.state === 'approved' ? (
+                    {!forward && (r.state === 'admin' || r.state === 'office' || r.state === 'approved') ? (
                       <button className="secondary" onClick={() => act('return')}>
-                        Devolver al autor
+                        {toOffice ? 'Devolver a Oficina Técnica' : 'Devolver al autor'}
                       </button>
                     ) : null}
                     <button
                       className="primary"
-                      disabled={!enabled || r.alerts.length > 0}
-                      onClick={() => act(sign || dirty ? 'sign' : 'issue')}
+                      disabled={!enabled || (forward ? investigating : r.alerts.length > 0)}
+                      onClick={() => act(forward ? 'forward' : sign || dirty ? 'sign' : 'issue')}
                     >
-                      {sign || dirty ? (
+                      {forward ? (
+                        <>
+                          Derivar a Oficina Técnica <ArrowRight aria-hidden="true" />
+                        </>
+                      ) : sign || dirty ? (
                         <>
                           <PencilLine />
                           Firmar RDI
@@ -754,29 +787,40 @@ export function Diff({
 }) {
   return (
     <div>
-      {([...Object.keys(fields), 'form', 'sources'] as (keyof Content)[]).map((k) => {
-        const render = (c: Content) =>
-          k === 'sources'
-            ? c.sources
-                .map((s) => s.code + ' rev. ' + s.rev + ' · pág. ' + s.page + ' ' + (s.value || s.note))
-                .join('\n')
-            : k === 'form'
-              ? describeForm(c.form)
-              : c[k]
-        const changed = before && JSON.stringify(before[k]) !== JSON.stringify(after[k])
-        return !onlyChanges || changed ? (
-          <div className="entry" key={k}>
-            <b>{k === 'sources' ? 'Fuentes' : k === 'form' ? 'Datos de emisión y contrato' : fields[k]}</b>
-            {changed && <del>{render(before) || 'Sin información'}</del>}
-            <span className={changed ? 'newText' : ''}>{render(after) || 'Sin información'}</span>
-            {skip && changed && (
-              <button className="link" onClick={() => skip(k)}>
-                Mantener mi versión
-              </button>
-            )}
-          </div>
-        ) : null
-      })}
+      {(['subject', 'disciplines', 'background', 'question', 'form', 'sources'] as (keyof Content)[]).map(
+        (k) => {
+          const render = (c: Content) =>
+            k === 'sources'
+              ? c.sources
+                  .map(
+                    (s) =>
+                      s.code +
+                      ' rev. ' +
+                      displayRevision(s.rev) +
+                      ' · pág. ' +
+                      s.page +
+                      ' ' +
+                      (s.value || s.note),
+                  )
+                  .join('\n')
+              : k === 'form'
+                ? describeForm(c.form)
+                : c[k]
+          const changed = before && JSON.stringify(before[k]) !== JSON.stringify(after[k])
+          return !onlyChanges || changed ? (
+            <div className="entry" key={k}>
+              <b>{k === 'sources' ? 'Fuentes' : k === 'form' ? 'Datos de emisión' : fields[k]}</b>
+              {changed && <del>{render(before) || 'Sin información'}</del>}
+              <span className={changed ? 'newText' : ''}>{render(after) || 'Sin información'}</span>
+              {skip && changed && (
+                <button className="link" onClick={() => skip(k)}>
+                  Mantener mi versión
+                </button>
+              )}
+            </div>
+          ) : null
+        },
+      )}
     </div>
   )
 }
@@ -832,12 +876,12 @@ export function List({
               {r.content.subject || 'Sin asunto'}
             </b>
             <small>
-              {r.content.location || 'Ubicación pendiente'} · {when(r.updatedAt)}
+              {r.content.disciplines || 'Especialidad por confirmar'} · {when(r.updatedAt)}
             </small>
             {nextRole(r) && (
               <small>
                 {r.alerts.length ? 'Revisar antecedentes · ' : ''}
-                {r.state === 'approved' ? 'Exporta' : 'Firma'} {nextRole(r)}
+                {r.state === 'approved' ? 'Exporta' : needsReferral(r) ? 'Deriva' : 'Firma'} {nextRole(r)}
               </small>
             )}
           </span>

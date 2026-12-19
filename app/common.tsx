@@ -1,3 +1,4 @@
+import { displayRevision } from '../lib/revision'
 import { useEffect, useRef, type ReactNode } from 'react'
 import {
   X,
@@ -12,6 +13,7 @@ import {
 } from 'lucide-react'
 import {
   roles,
+  needsReferral,
   type Role,
   type Doc,
   type Member,
@@ -44,7 +46,7 @@ export const fields: Record<Exclude<keyof Content, 'sources' | 'form'>, string> 
   location: 'Ubicación',
   disciplines: 'Especialidades',
   text: 'Observación del profesional',
-  background: 'Antecedentes',
+  background: 'Descripción técnica',
   question: 'Consulta formal',
   pending: 'Información pendiente',
 }
@@ -62,7 +64,7 @@ export function task(r: Rdi, m: Member) {
   return r.state === 'draft' || r.state === 'returned'
     ? r.author.id === m.id && r.author.role === m.role
     : r.state === 'office'
-      ? m.role === 'office'
+      ? m.role === 'office' && m.id !== r.author.id
       : ['admin', 'approved'].includes(r.state) && m.role === 'admin'
 }
 export function nextRole(r: Rdi) {
@@ -198,7 +200,7 @@ export function Library({
             <DocIcon doc={d} />
             <span className="grow">
               <b>
-                {d.code} <span className="rev">Rev. {d.rev}</span>
+                {d.code} <span className="rev">Rev. {displayRevision(d.rev)}</span>
               </b>
               <small>{d.title}</small>
             </span>
@@ -220,13 +222,13 @@ export function Library({
 export type Item = import('./Viewer').ViewerItem
 export const docItem = (d: Doc): Item => ({
   url: fileUrl('doc', d.id),
-  label: d.code + ' · Rev. ' + d.rev,
+  label: d.code + ' · Rev. ' + displayRevision(d.rev),
   page: 1,
   docId: d.id,
 })
 export const sourceItem = (s: Source): Item => ({
   url: fileUrl('doc', s.docId),
-  label: s.code + ' · Rev. ' + s.rev,
+  label: s.code + ' · Rev. ' + displayRevision(s.rev),
   page: s.page,
   rect: s.rect,
   marks: s.marks,
@@ -251,7 +253,9 @@ export function Track({ r }: { r: Rdi }) {
                 {event
                   ? event.by.name + ' · v' + event.version + ' · ' + when(event.at)
                   : current
-                    ? 'Firma pendiente'
+                    ? needsReferral(r)
+                      ? 'Pendiente de derivación'
+                      : 'Firma pendiente'
                     : r.state === 'closed'
                       ? 'Sin emisión'
                       : 'En espera'}

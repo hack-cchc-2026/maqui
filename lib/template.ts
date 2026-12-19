@@ -22,7 +22,7 @@ export const labels = {
   element: 'Elemento',
   disciplines: 'Especialidades',
   text: 'Observación',
-  background: 'Antecedentes',
+  background: 'Descripción técnica',
   question: 'Consulta formal',
   pending: 'Información pendiente',
   sources: 'Respaldos',

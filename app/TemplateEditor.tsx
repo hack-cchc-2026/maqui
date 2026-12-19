@@ -9,7 +9,11 @@ type Field = Box['field']
 type Rect = Box['rect']
 type Drag = { id: number; x: number; y: number; rect: Rect }
 const required: Field[] = ['subject', 'question']
-const fields = Object.keys(labels) as Field[]
+// Previous template maps remain readable, but internal investigation fields
+// and retired boxes cannot be added to a new form.
+const fields = (Object.keys(labels) as Field[]).filter(
+  (key) => !['text', 'location', 'element', 'contract', 'contractId', 'pending'].includes(key),
+)
 
 async function preview(file: File, canvas: HTMLCanvasElement) {
   if (file.size > 16 * 1024 * 1024) return 'El PDF supera los 16 MiB.'

@@ -155,7 +155,9 @@ async function readCommand(req: NextRequest) {
   if (!isUpload) return command.parse(JSON.parse(new TextDecoder().decode(data)))
   const form = await new Response(data, { headers: { 'Content-Type': type } }).formData()
   ensure(
-    (form.get('action') === 'upload' || form.get('action') === 'template') &&
+    (form.get('action') === 'upload' ||
+      form.get('action') === 'editDocument' ||
+      form.get('action') === 'template') &&
       form.getAll('file').length === 1,
     'Adjunta un solo archivo PDF.',
     422,

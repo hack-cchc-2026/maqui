@@ -8,7 +8,7 @@ import { PDFDocument } from 'pdf-lib'
 import { GET as file } from '../app/api/file/route'
 import { GET, POST } from '../app/api/work/route'
 import type { Workspace } from '../lib/types'
-import { closeLocal, transaction } from '../server/db'
+import { addDocument, closeLocal, transaction } from '../server/db'
 
 let dir: string
 beforeEach(async () => {
@@ -169,4 +169,46 @@ test('La oficina carga un PDF propio. La sesión respeta los permisos y la obra 
   const saved = await download(cookie)
   assert.equal(saved.status, 200)
   assert.deepEqual(new Uint8Array(await saved.arrayBuffer()), bytes)
+})
+
+test('La revisión 0 no duplica la antigua SR ni altera su identificador o su vigencia', async () => {
+  const { site, user } = await workspace(await post(create))
+  const local = { userId: user.id }
+  const pdf = await PDFDocument.create()
+  pdf.addPage()
+  const bytes = await pdf.save()
+  const upload = (rev: string) =>
+    transaction(local, (q) =>
+      addDocument(
+        { q, site },
+        {
+          id: crypto.randomUUID(),
+          code: 'PL-01',
+          rev,
+          title: 'Plano',
+          type: 'Plano',
+          discipline: 'Arquitectura',
+          pages: 1,
+          current: true,
+        },
+        bytes,
+      ),
+    )
+  const history = () =>
+    transaction(local, (q) =>
+      q<{ rev: string; current: boolean }>('select id, rev, current from rdif.revisions order by rev'),
+    )
+  await upload('SR')
+  assert.equal((await history())[0].rev, '0')
+  // Simula un registro anterior a esta convención en la base temporal.
+  await transaction(local, (q) => q("update rdif.revisions set rev='SR' where rev='0'"))
+  const before = await history()
+  await assert.rejects(upload('0'), /revisión ya está registrada/)
+  assert.deepEqual(await history(), before)
+  await upload('01')
+  const [newest, original] = await history()
+  assert.equal(newest.rev, '01')
+  assert.equal(newest.current, true)
+  assert.deepEqual(original, { ...before[0], current: false })
+  await assert.rejects(upload('0'), /revisión ya está registrada/)
 })

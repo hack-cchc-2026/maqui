@@ -208,6 +208,10 @@
 .interrupted small {
   margin-top: 6px;
 }
+.interrupted code {
+  font-weight: 650;
+  user-select: all;
+}
 .layout > :global(#evidence) {
   scroll-margin-top: 100px;
 }

@@ -420,8 +420,6 @@ header {
 }
 .user {
   flex-shrink: 0;
-  padding-left: 22px;
-  border-left: 1px solid var(--line);
   text-align: left;
   line-height: 1.35;
 }
@@ -581,23 +579,33 @@ input::placeholder {
   font-size: 12px;
   font-variant-numeric: tabular-nums;
 }
-.inputbox .actions {
-  justify-content: flex-end;
-  gap: 12px;
-  margin-top: 0;
+.inputbox {
+  container-type: inline-size;
+}
+.observation-actions {
+  display: grid;
   border-top: 1px solid var(--line);
-  padding-top: 18px;
+  padding-top: 14px;
 }
-.inputbox .actions button {
-  min-height: 44px;
+.observation-actions button {
+  min-block-size: 48px;
+  font-size: 14px;
+  line-height: 1.35;
+  font-weight: 620;
+  border-radius: 8px;
 }
-.inputbox .primary:disabled {
+.observation-actions .primary:disabled {
   opacity: 1;
-  background: #157d72;
+  color: #536879;
+  border-color: transparent;
+  background: #e9eff2;
+  box-shadow: none;
 }
-.inputbox .secondary:disabled {
-  opacity: 1;
-  color: #526979;
+@container (min-width: 29rem) {
+  .observation-actions {
+    justify-content: end;
+    padding-top: 18px;
+  }
 }
 .docrow {
   display: flex;
@@ -981,6 +989,17 @@ select,
 .findings .actions {
   justify-content: space-between;
 }
+.findings .create-rdi {
+  justify-content: flex-start;
+}
+.create-rdi button {
+  min-block-size: 48px;
+}
+@media (max-width: 600px) {
+  .create-rdi button {
+    inline-size: 100%;
+  }
+}
 .source {
   border: 1px solid #d7e2e7;
   text-align: left;
@@ -1194,14 +1213,6 @@ dialog.wide {
   .home {
     grid-template-columns: minmax(0, 1fr) 305px;
   }
-  .inputbox .actions button {
-    flex: 1;
-    padding: 10px;
-    font-size: 13px;
-  }
-  .inputbox .actions {
-    gap: 8px;
-  }
   .hero {
     padding: 24px;
   }
@@ -1303,9 +1314,6 @@ dialog.wide {
   header {
     gap: 15px;
   }
-  .user {
-    padding-left: 15px;
-  }
 }
 @media (max-width: 740px) {
   :root {
@@ -1353,10 +1361,6 @@ dialog.wide {
   .user > span:not(.avatar),
   .user svg.lucide {
     display: none;
-  }
-  .user {
-    padding: 0;
-    border: 0;
   }
   .avatar {
     width: 32px;
@@ -1445,14 +1449,6 @@ dialog.wide {
     min-height: 44px;
     font-size: 12px;
     gap: 5px;
-  }
-  .inputbox .actions {
-    flex-direction: column-reverse;
-    align-items: stretch;
-    padding-top: 14px;
-  }
-  .inputbox .actions button {
-    font-size: 14px;
   }
   .docrow small {
     font-size: 12px;

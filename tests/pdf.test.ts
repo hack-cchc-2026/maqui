@@ -169,6 +169,11 @@ test('Vista previa de varias páginas conserva la última línea, sin folio ni f
 test('El anexo PDF reproduce solo la zona adjunta de la revisión citada y exige su original', async () => {
   const r = rdi()
   const s = r.content.sources[0]
+  r.content.background =
+    'La observación informa una diferencia entre el plano y la especificación.\nSegún el relato de terreno, «Texto interno».'
+  r.content.pending = 'Pendiente interno'
+  r.content.sources[1].rev = 'SR'
+  r.content.sources[1].criterion = 'Criterio interno. '.repeat(80)
   s.attached = true
   s.rect = [0.1, 0.1, 0.4, 0.3]
   const discarded = r.content.sources[2]
@@ -185,6 +190,15 @@ test('El anexo PDF reproduce solo la zona adjunta de la revisión citada y exige
   assert.equal(calls, 1)
   const { pages, text } = await inspectPdf(output, 2)
   assert.equal(pages, 2)
+  const first = (await inspectPdf(output, 1)).text
+  assert.match(first, /Se observó una diferencia/)
+  assert.match(first, /E-203\s*\/\s*Rev\. 0\s*\//)
+  assert.doesNotMatch(
+    first,
+    /Criterio interno|Ancho del vano de estructuras|Texto interno|Pendiente interno|Ver anexo|La observación/,
+  )
+  assert.match(text, /LECTURA DEL DETALLE/)
+  assert.doesNotMatch(text, /CONSULTA|E-203|1\.000 mm/)
   assert.match(text, /RECORTE DEL PLANO/)
   assert.match(text, /A-103\s*\/\s*Rev\. 04\s*\/\s*Pág\. 1/)
   assert.doesNotMatch(text, /A-107/)
@@ -196,6 +210,7 @@ test('El formulario A/B/C reserva los campos humanos y conserva el detalle exten
   r.content.form = {
     company: 'Constructora Ejemplo',
     contract: 'Contrato ABC',
+    projectId: 'P-1234',
     priority: 'Alta',
     required: '2027-03-15',
     impacts: ['Costo'],
@@ -217,11 +232,14 @@ test('El formulario A/B/C reserva los campos humanos y conserva el detalle exten
     'B.3',
     'C.1',
     'C.2',
-    'Contrato ABC',
+    'P-1234',
     '15-03-2027',
   ])
     assert.ok(first.includes(part), part)
-  assert.doesNotMatch(first, /COPIA DE SEGUIMIENTO/)
+  assert.doesNotMatch(
+    first,
+    /COPIA DE SEGUIMIENTO|[Cc]ontrato|Ubicación|Elemento|El ancho del vano V-01 en el baño/,
+  )
   r.events = [
     ...r.events,
     {

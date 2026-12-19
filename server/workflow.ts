@@ -1,5 +1,7 @@
+import { displayRevision } from '../lib/revision'
 import { isDeepStrictEqual } from 'node:util'
 import type { Content, Doc, Event, Issue, Member, Rdi, Role, State } from '../lib/types'
+import { needsReferral, officePrepares } from '../lib/types'
 import { allowed, ensure, type Action } from './input'
 
 /** Las demás etapas no habilitan una firma. */
@@ -17,7 +19,7 @@ export function responsible(r: Rdi, user: Member) {
     case 'returned':
       return user.id === r.author.id && user.role === r.author.role
     case 'office':
-      return user.role === 'office'
+      return user.role === 'office' && r.author.id !== user.id
     case 'admin':
     case 'approved':
       return user.role === 'admin'
@@ -42,12 +44,14 @@ export function event(by: Member, version: number, action: string, reason?: stri
   return { by, version, action, at: new Date().toISOString(), ...(reason ? { reason } : {}) }
 }
 export function draft(issue: Issue, author: Member): Rdi {
-  allowed(author.role !== 'admin' && issue.authorId === author.id)
+  allowed(issue.authorId === author.id)
   const content: Content = {
     text: issue.text,
     location: issue.location,
     element: issue.element,
-    subject: issue.subject,
+    // Generic topics use the beginning of the observation as a list label.
+    // A draft needs a separate matter supplied by Luna or its author.
+    subject: issue.subject === issue.text.replace(/\s+/g, ' ').slice(0, 110) ? '' : issue.subject,
     disciplines: issue.disciplines,
     background: '',
     question: '',
@@ -72,7 +76,9 @@ export function draft(issue: Issue, author: Member): Rdi {
 
 // Una firma válida siempre apunta a la versión revisada, aunque otra persona edite después.
 export function activeSignatures(events: Event[], state: State) {
-  const round = events.slice(events.findLastIndex((e) => e.action === 'Devolución') + 1)
+  const round = events.slice(
+    events.findLastIndex((e) => e.action === 'Devolución' || e.action === 'Revisión reiniciada') + 1,
+  )
   const lastEdit = round.findLastIndex((e) => e.action === 'Edición')
   return round.filter(
     (e, i) => e.action === 'Firma' && (e.by.role !== 'admin' || (i > lastEdit && state !== 'admin')),
@@ -95,6 +101,17 @@ export function advance(r: Rdi, by: Member, input: Action, issue: Issue, folio?:
   )
   allowed(responsible(r, by))
   const reviewer = state === 'office' || state === 'admin' || state === 'approved'
+  const fromAdmin = r.author.role === 'admin'
+  function checkOffice() {
+    if (fromAdmin)
+      ensure(
+        r.signatures.some(
+          (s) =>
+            s.by.role === 'office' && s.by.id !== by.id && s.by.id !== r.author.id && s.version === version,
+        ),
+        'Esta versión requiere la firma independiente de Oficina Técnica.',
+      )
+  }
   const next = structuredClone(r)
   let ack: Acknowledgement | undefined
   function log(action: string, reason?: string) {
@@ -104,8 +121,17 @@ export function advance(r: Rdi, by: Member, input: Action, issue: Issue, folio?:
   }
 
   switch (input.action) {
+    case 'forward':
+      allowed(needsReferral(r) && by.role === 'admin')
+      ensure(
+        state !== 'returned' || r.events.findLast((e) => e.action === 'Devolución')?.version !== version,
+        'Guarda la corrección antes de volver a derivar.',
+      )
+      next.state = 'office'
+      log('Derivación a Oficina Técnica')
+      break
     case 'save': {
-      allowed(!reviewer || (by.role === 'admin' && policy.allowAdminEdit))
+      allowed(!reviewer || officePrepares(r) || (by.role === 'admin' && policy.allowAdminEdit))
       const c = input.content
       if (isDeepStrictEqual(c, r.content)) return null
       const valid = [...(issue.finding?.sources ?? []), ...r.content.sources].filter((s) => s.kind === 'used')
@@ -122,13 +148,17 @@ export function advance(r: Rdi, by: Member, input: Action, issue: Issue, folio?:
       next.content = c
       next.versions.push(c)
       next.version++
-      if (reviewer) next.state = 'admin'
       log('Edición')
+      if (reviewer && !officePrepares(r)) {
+        next.state = fromAdmin ? 'draft' : 'admin'
+        if (fromAdmin)
+          log('Revisión reiniciada', 'La nueva versión requiere otra revisión de Oficina Técnica.')
+      }
       break
     }
     case 'return':
       allowed(reviewer)
-      next.state = 'returned'
+      next.state = fromAdmin && by.role === 'admin' ? 'office' : 'returned'
       log('Devolución', input.reason)
       break
     case 'justify':
@@ -145,7 +175,16 @@ export function advance(r: Rdi, by: Member, input: Action, issue: Issue, folio?:
         'Justificación',
         input.reason +
           ' · ' +
-          r.alerts.map((p) => p.cited.code + ' rev. ' + p.cited.rev + ' → ' + p.current.rev).join(', '),
+          r.alerts
+            .map(
+              (p) =>
+                p.cited.code +
+                ' rev. ' +
+                displayRevision(p.cited.rev) +
+                ' → ' +
+                displayRevision(p.current.rev),
+            )
+            .join(', '),
       )
       break
     case 'close':
@@ -155,13 +194,15 @@ export function advance(r: Rdi, by: Member, input: Action, issue: Issue, folio?:
     case 'sign': {
       const target = signatures[state]?.[by.role]
       allowed(target)
+      if (by.role === 'admin') checkOffice()
       ensure(
         !r.signatures.some((s) => s.by.id === by.id && s.by.role !== by.role),
         'Ya firmaste esta ronda con otro cargo. Debe revisar otra persona.',
         403,
       )
       ensure(
-        state !== 'returned' || r.events.findLast((e) => e.action === 'Devolución')?.version !== version,
+        (state !== 'returned' && !officePrepares(r)) ||
+          r.events.findLast((e) => e.action === 'Devolución')?.version !== version,
         'Guarda la corrección antes de volver a firmar.',
       )
       ensure(
@@ -176,6 +217,7 @@ export function advance(r: Rdi, by: Member, input: Action, issue: Issue, folio?:
     }
     case 'issue':
       allowed(state === 'approved' && by.role === 'admin')
+      checkOffice()
       ensure(
         folio && r.signatures.some((e) => e.by.role === 'admin' && e.version === version),
         'Falta la firma final de esta versión.',

@@ -1,5 +1,6 @@
 'use client'
 
+import { displayRevision } from '../lib/revision'
 import { useState, useRef, useEffect } from 'react'
 import dynamic from 'next/dynamic'
 import {
@@ -24,18 +25,27 @@ import {
   ChevronRight,
   LogOut,
   WifiOff,
-  UsersRound,
 } from 'lucide-react'
-import { roles, type Doc, type Rdi, type Workspace, type Issue, type Content, type Crop } from '@/lib/types'
+import {
+  roles,
+  canReviewInOffice,
+  officePrepares,
+  type Doc,
+  type Rdi,
+  type Workspace,
+  type Issue,
+  type Content,
+  type Crop,
+} from '@/lib/types'
 import { type Item, Modal, Avatar, task, docItem, fileUrl, Library, when, nextRole } from './common'
 import { Interview, Findings, Versions, Diff, Editor, List } from './cases'
 import { FollowForm } from './RdiForm'
 import { proposal } from './proposal'
 import Building from './Building'
+import { DocumentEditor } from './DocumentEditor'
 import { Docs } from './Documents'
 import { styles as writingStyles } from '@/lib/template'
 import { Access, SiteName, Team } from './Account'
-import styles from './SiteSetup.module.css'
 import { SiteSetup, type Setup } from './SiteSetup'
 
 const TemplateEditor = dynamic(() => import('./TemplateEditor').then((m) => m.TemplateEditor), {
@@ -50,7 +60,7 @@ const Viewer = dynamic(() => import('./Viewer'), {
   ssr: false,
   loading: () => <p className="empty">Abriendo visor…</p>,
 })
-type Result = Workspace & { ids?: string[]; focus?: string }
+type Result = Workspace & { ids?: string[]; focus?: string; createdFromProposal?: true }
 type View = 'new' | 'research' | 'editor' | 'tasks' | 'list' | 'docs'
 const nav = [
   ['new', 'Nueva investigación', Plus],
@@ -68,8 +78,10 @@ const labels = {
 type Approval = keyof typeof labels
 type Dialog =
   | Approval
+  | 'forward'
   | 'format'
   | 'template'
+  | 'editDocument'
   | 'upload'
   | 'profile'
   | 'site'
@@ -81,6 +93,7 @@ type Dialog =
   | 'place'
   | 'dismiss'
   | 'conflict'
+const readyToSign = (c: Content) => Boolean(c.question.trim() && c.subject.trim() && c.text.trim())
 const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b)
 function Logo() {
   return (
@@ -328,9 +341,12 @@ function Desk({ initial }: { initial: Workspace }) {
   const issue = w.issues.find((i) => i.id === (r?.issueId || current))
   const issues = group.map((id) => w.issues.find((i) => i.id === id)).filter((i): i is Issue => !!i)
   const data = draft && draft.id === r?.id ? draft.content : r?.content
+  const returnToOffice = r?.author.role === 'admin' && role === 'admin'
   const dirty = !!r && !!draft && draft.id === r.id && !same(r.content, draft.content)
   const authorMode =
-    !!r && task(r, w.user) && (r.state === 'draft' || r.state === 'returned' || role === 'admin')
+    !!r &&
+    task(r, w.user) &&
+    (r.state === 'draft' || r.state === 'returned' || officePrepares(r) || role === 'admin')
   const updating = issue && progress[issue.id] === 'busy'
   const todo = w.rdis.filter((x) => task(x, w.user)).length
   const credentials = w.mode === 'demo'
@@ -466,35 +482,59 @@ function Desk({ initial }: { initial: Workspace }) {
   function open(record: Rdi) {
     navTo('editor', record.id)
   }
-  async function create(id: string, from = w) {
-    const result = await call('create', { id }, from)
-    go('editor', result.focus)
-    if (!result.issues.find((i) => i.id === id)?.finding && progress[id] !== 'busy')
-      void investigate(id, result)
+  function prefill(i: Issue) {
+    const f = i.finding
+    return !progress[i.id] && f?.verified && f.outcome === 'new' ? f.attemptId : undefined
   }
-  function start(quick: boolean) {
+  async function create(observation: Issue, forward = false) {
+    const { id } = observation
+    const attemptId = prefill(observation)
+    const result = await call('create', { id, forward: forward || undefined, attemptId })
+    go('editor', result.focus)
+    if (forward) notify('RDI derivada a Oficina Técnica')
+    else if (attemptId && result.createdFromProposal) {
+      const created = result.rdis.find((item) => item.id === result.focus && item.issueId === id)
+      if (
+        created &&
+        created.state === 'draft' &&
+        task(created, result.user) &&
+        !created.alerts.length &&
+        created.content.sources.length &&
+        readyToSign(created.content)
+      ) {
+        popup(result.user.role === 'admin' ? 'forward' : 'sign')
+      } else notify('Borrador creado. Revisa los datos y la vigencia de las fuentes antes de continuar.')
+    }
+  }
+  function forward() {
+    if (!issue) return
+    perform(async () => {
+      if (!r) return create(issue, true)
+      await call('forward', expected(r))
+      editing(false)
+      popup()
+      notify('RDI derivada a Oficina Técnica')
+    })
+  }
+  function startResearch() {
+    if (!text.trim() || busy) return
     perform(async () => {
       const rid = requestId || crypto.randomUUID()
       request(rid)
       const fresh = await call('split', { text: [place, text].filter(Boolean).join('. '), requestId: rid })
       const ids = fresh.ids!
       groupIds(ids)
-      if (quick && ids.length === 1) await create(ids[0], fresh)
-      else {
-        go('research', ids[0])
-        if (!quick) {
-          // Como máximo dos investigaciones en curso por envío.
-          const queue = [...ids]
-          const next = async () => {
-            while (queue.length) {
-              const id = queue.shift()
-              if (id) await investigate(id, fresh)
-            }
-          }
-          void next()
-          void next()
+      go('research', ids[0])
+      // Como máximo dos investigaciones en curso por envío.
+      const queue = [...ids]
+      const next = async () => {
+        while (queue.length) {
+          const id = queue.shift()
+          if (id) await investigate(id, fresh)
         }
       }
+      void next()
+      void next()
       write('')
       locationText('')
       request('')
@@ -531,10 +571,7 @@ function Desk({ initial }: { initial: Workspace }) {
         ])
         return
       }
-      if (
-        kind === 'sign' &&
-        (!latest.content.question.trim() || !latest.content.subject.trim() || !latest.content.text.trim())
-      )
+      if (kind === 'sign' && !readyToSign(latest.content))
         throw Error('Completa el asunto, la observación y la consulta formal antes de firmar.')
       if ((kind === 'sign' || kind === 'issue') && latest.alerts.length)
         throw Error('Cambió una fuente. Revisa las versiones antes de seguir.')
@@ -558,7 +595,7 @@ function Desk({ initial }: { initial: Workspace }) {
           : kind === 'issue'
             ? result.folio + ' emitida'
             : kind === 'return'
-              ? 'Devuelta a ' + r.author.name
+              ? 'Devuelta a ' + (returnToOffice ? 'Oficina Técnica' : r.author.name)
               : kind === 'close'
                 ? 'Cerrada sin emisión'
                 : 'Justificación registrada',
@@ -632,6 +669,30 @@ function Desk({ initial }: { initial: Workspace }) {
       limit={limits[issue.id]}
       error={updating ? undefined : progress[issue.id]}
       research={() => investigate(issue.id, w, crop)}
+      createActions={
+        view === 'research' &&
+        mine &&
+        (finding || progress[issue.id]) &&
+        !updating &&
+        !w.rdis.some((d) => d.issueId === issue.id) && (
+          <div className="actions create-rdi">
+            <button
+              type="button"
+              className="primary"
+              disabled={busy}
+              onClick={() => perform(() => create(issue))}
+            >
+              <FilePlus2 aria-hidden="true" />
+              {finding?.outcome === 'new' && !progress[issue.id] ? 'Crear RDI' : 'Crear RDI igualmente'}
+            </button>
+            {role === 'admin' && (
+              <button type="button" className="secondary" disabled={busy} onClick={() => popup('forward')}>
+                Derivar a Oficina Técnica
+              </button>
+            )}
+          </div>
+        )
+      }
       actions={
         <>
           {crop && (
@@ -649,7 +710,8 @@ function Desk({ initial }: { initial: Workspace }) {
             finding.outcome !== 'review' &&
             finding.outcome !== 'missing' &&
             !updating &&
-            !progress[issue.id] && (
+            !progress[issue.id] &&
+            !same(data, proposal(issue, data, finding)) && (
               <button
                 className="primary full"
                 onClick={() => {
@@ -710,11 +772,6 @@ function Desk({ initial }: { initial: Workspace }) {
             <ChevronDown />
           </button>
           <div className="grow" />
-          {canManage && (
-            <button className={'link ' + styles.teamButton} onClick={() => popup('profile')}>
-              <UsersRound /> Equipo
-            </button>
-          )}
           <button
             className="user"
             aria-label={credentials ? 'Cambiar perfil' : 'Mi cuenta'}
@@ -800,7 +857,13 @@ function Desk({ initial }: { initial: Workspace }) {
           {view === 'new' && (
             <div className={'columns home ' + (visible ? '' : 'nolib')}>
               <div className="stack">
-                <section className="box inputbox">
+                <form
+                  className="box inputbox"
+                  onSubmit={(event) => {
+                    event.preventDefault()
+                    startResearch()
+                  }}
+                >
                   <h2>
                     <PencilLine />
                     <label htmlFor="field-observation">Observación de terreno</label>
@@ -820,6 +883,7 @@ function Desk({ initial }: { initial: Workspace }) {
                     />
                     <div className="bar wrap">
                       <button
+                        type="button"
                         className="subtle"
                         onClick={() => {
                           popup('place')
@@ -830,7 +894,7 @@ function Desk({ initial }: { initial: Workspace }) {
                         {place || 'Agregar ubicación'}
                       </button>
                       {!visible && (
-                        <button className="subtle" onClick={() => library(true)}>
+                        <button type="button" className="subtle" onClick={() => library(true)}>
                           <PanelRightOpen />
                           Ver documentos
                         </button>
@@ -838,23 +902,13 @@ function Desk({ initial }: { initial: Workspace }) {
                       <span className="muted counter">{text.length} / 5000</span>
                     </div>
                   </div>
-                  <div className="actions">
-                    <button
-                      className={role === 'admin' ? 'primary' : 'secondary'}
-                      disabled={!text.trim() || busy}
-                      onClick={() => start(false)}
-                    >
-                      <Search />
+                  <div className="observation-actions">
+                    <button type="submit" className="primary" disabled={!text.trim() || busy}>
+                      <Search aria-hidden="true" />
                       Investigar antecedentes
                     </button>
-                    {role !== 'admin' && (
-                      <button className="primary" disabled={!text.trim() || busy} onClick={() => start(true)}>
-                        <FilePlus2 />
-                        Crear borrador ahora
-                      </button>
-                    )}
                   </div>
-                </section>
+                </form>
                 {!w.examples && (
                   <div className="analysis-note">
                     {local ? <WifiOff /> : <Sparkles />}
@@ -888,7 +942,6 @@ function Desk({ initial }: { initial: Workspace }) {
               }}
               open={open}
               context={context}
-              create={(id) => perform(() => create(id))}
               dismiss={(i) => {
                 choose(i)
                 popup('dismiss')
@@ -905,7 +958,9 @@ function Desk({ initial }: { initial: Workspace }) {
               data={data}
               change={change}
               edit={() => editing(true)}
-              editable={authorMode && (edit || r.state === 'draft' || r.state === 'returned')}
+              editable={
+                authorMode && (edit || r.state === 'draft' || r.state === 'returned' || officePrepares(r))
+              }
               show={show}
               act={action}
               save={() =>
@@ -924,7 +979,18 @@ function Desk({ initial }: { initial: Workspace }) {
           {(view === 'tasks' || view === 'list') && (
             <List key={view} w={w} tasks={view === 'tasks'} open={open} resume={resume} />
           )}
-          {view === 'docs' && <Docs key={w.site.id} w={w} open={show} upload={upload} />}
+          {view === 'docs' && (
+            <Docs
+              key={w.site.id}
+              w={w}
+              open={show}
+              upload={upload}
+              edit={(d) => {
+                documentToUpload(d)
+                popup('editDocument')
+              }}
+            />
+          )}
         </main>
       </div>
       {busy && (
@@ -943,13 +1009,20 @@ function Desk({ initial }: { initial: Workspace }) {
         <Modal
           wide={dialog === 'viewer' || dialog === 'upload' || dialog === 'template'}
           close={() => {
-            if (!bulkBusy && !((dialog === 'template' || dialog === 'follow') && busy)) popup()
+            if (
+              !bulkBusy &&
+              !((dialog === 'template' || dialog === 'follow' || dialog === 'editDocument') && busy)
+            )
+              popup()
           }}
           title={
             {
               ...labels,
+              forward: 'Derivar a Oficina Técnica',
+              return: returnToOffice ? 'Devolver a Oficina Técnica' : labels.return,
               format: 'Plantilla de RDI',
               template: 'Plantilla de la empresa',
+              editDocument: 'Editar documento',
               upload: doc ? 'Nueva revisión' : 'Cargar documentos',
               profile: credentials ? 'Cambiar perfil' : 'Mi cuenta',
               site: 'Elegir obra',
@@ -1119,6 +1192,21 @@ function Desk({ initial }: { initial: Workspace }) {
               }
             />
           )}
+          {dialog === 'editDocument' && doc && (
+            <DocumentEditor
+              doc={doc}
+              docs={w.docs}
+              busy={busy}
+              close={() => popup()}
+              submit={(action, body) =>
+                perform(async () => {
+                  await call(action, body)
+                  popup()
+                  notify(action === 'deleteDocument' ? 'Revisión eliminada' : 'Documento actualizado')
+                })
+              }
+            />
+          )}
           {dialog === 'upload' && (
             <BulkUpload
               previous={doc}
@@ -1230,6 +1318,44 @@ function Desk({ initial }: { initial: Workspace }) {
             />
           )}
           {dialog === 'history' && r && <Versions r={r} />}
+          {dialog === 'forward' && issue && (
+            <>
+              <h3>{r?.content.subject || finding?.subject || issue.subject}</h3>
+              {(r ? !r.content.question.trim() : !prefill(issue)) && (
+                <p className="notice warning">
+                  Se derivará la observación sin consulta formal. Oficina Técnica deberá completar el borrador
+                  y revisar sus respaldos antes de firmar.
+                </p>
+              )}
+              {(r?.content.question || (!r && prefill(issue))) && (
+                <p className="notice">{r?.content.question || finding?.question}</p>
+              )}
+              {canReviewInOffice(w.members, r?.author || w.user) ? (
+                <p>
+                  El borrador y la investigación quedarán en Mis tareas de Oficina Técnica. Podrán completar y
+                  firmar la solicitud antes de tu aprobación final.
+                </p>
+              ) : (
+                <p role="alert">
+                  Asigna un integrante activo de Oficina Técnica en Mi cuenta → Equipo antes de derivar la
+                  RDI.
+                </p>
+              )}
+              <div className="actions sticky">
+                <button className="secondary" type="button" onClick={() => popup()}>
+                  Cancelar
+                </button>
+                <button
+                  className="primary"
+                  type="button"
+                  disabled={busy || !canReviewInOffice(w.members, r?.author || w.user)}
+                  onClick={forward}
+                >
+                  Confirmar derivación
+                </button>
+              </div>
+            </>
+          )}
           {dialog === 'changes' && data && proposed && (
             <>
               <p>Compara los campos propuestos con el borrador. Tu asunto se conserva.</p>
@@ -1292,8 +1418,9 @@ function Desk({ initial }: { initial: Workspace }) {
               {dialog === 'sign' && (
                 <>
                   <p>
-                    {w.user.name}, tu aprobación interna quedará asociada a esta versión como{' '}
-                    {roles[role].toLowerCase()}.
+                    {w.user.name}, ¿quieres firmar esta versión como {roles[role].toLowerCase()}?
+                    {r.state === 'draft' &&
+                      (role === 'field' ? ' Pasará a Oficina Técnica.' : ' Pasará a Administración de obra.')}
                   </p>
                   <p className="notice">{r.content.question}</p>
                   {!r.content.sources.length && (
@@ -1316,15 +1443,15 @@ function Desk({ initial }: { initial: Workspace }) {
               {dialog === 'close' && <p>Se conservará el historial interno sin asignar un folio.</p>}
               {dialog === 'return' && (
                 <p>
-                  El documento volverá a {r.author.name}. Después de la corrección se reiniciarán las
-                  aprobaciones.
+                  El documento volverá a {returnToOffice ? 'Oficina Técnica' : r.author.name}. Después de la
+                  corrección se reiniciarán las aprobaciones.
                 </p>
               )}
               {dialog === 'justify' && (
                 <p>
                   Confirma que revisaste{' '}
-                  {r.alerts.map((a) => a.current.code + ' rev. ' + a.current.rev).join(', ')} y explica por
-                  qué mantienes la referencia anterior.
+                  {r.alerts.map((a) => a.current.code + ' rev. ' + displayRevision(a.current.rev)).join(', ')}{' '}
+                  y explica por qué mantienes la referencia anterior.
                 </p>
               )}
               {!['sign', 'issue'].includes(dialog) && (
@@ -1340,14 +1467,16 @@ function Desk({ initial }: { initial: Workspace }) {
               )}
               <div className="actions sticky">
                 <button className="secondary" onClick={() => popup()}>
-                  Cancelar
+                  {dialog === 'sign' ? 'Revisar borrador' : 'Cancelar'}
                 </button>
                 <button
                   className="primary"
                   disabled={busy || (!reason.trim() && !['sign', 'issue'].includes(dialog))}
                   onClick={() => confirm(dialog as Approval)}
                 >
-                  {labels[dialog as Approval]}
+                  {dialog === 'return' && returnToOffice
+                    ? 'Devolver a Oficina Técnica'
+                    : labels[dialog as Approval]}
                 </button>
               </div>
             </>

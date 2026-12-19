@@ -39,6 +39,7 @@ export const followLabels: Record<keyof FollowFields, string> = {
 export function describeForm(form: RequestFields | undefined) {
   return (Object.keys(requestLabels) as (keyof RequestFields)[])
     .flatMap((k) => {
+      if (k === 'contract' || k === 'contractId') return []
       const v = form?.[k]
       return v?.length ? [requestLabels[k] + ' · ' + (Array.isArray(v) ? v.join(', ') : v)] : []
     })

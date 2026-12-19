@@ -62,14 +62,30 @@ async function main() {
   await capture('01-inicio', false)
   await ui.field('Observación de terreno').fill(openingExample)
   const at = Date.now()
-  await ui.click('Crear borrador ahora')
+  assert.deepEqual(await p.locator('.observation-actions button').allTextContents(), [
+    'Investigar antecedentes',
+  ])
+  await ui.click('Investigar antecedentes')
+  await waitAnalysis()
+  elapsed.analysisMs = Date.now() - at
+  assert.equal(await ui.field('Asunto').count(), 0)
+  await ui.click('Crear RDI')
+  if (!offline) await ui.click('Revisar borrador')
   const subject = ui.field('Asunto')
   await subject.waitFor()
   elapsed.editorMs = Date.now() - at
   await subject.fill('Coordinación de vano V-01')
   if (!cloud) {
-    await p.getByText('Datos de emisión y contrato', { exact: true }).click()
-    await ui.field('Nombre del contrato').fill('Obra de ensayo')
+    await p.getByText('Datos de emisión', { exact: true }).click()
+    await ui.field('ID del proyecto').fill('PROY-123')
+    for (const label of [
+      'Nombre del contrato',
+      'N.º de contrato',
+      'Elemento',
+      'Ubicación',
+      'Observación del profesional',
+    ])
+      assert.equal(await p.getByLabel(label, { exact: true }).count(), 0)
     await p.getByRole('combobox', { name: 'Prioridad', exact: true }).selectOption('Alta')
     await ui.field('Fecha requerida de respuesta').fill('2027-02-15')
     await p.getByText('A.5 y A.6 · Adjuntos e incidencia', { exact: true }).click()
@@ -77,8 +93,6 @@ async function main() {
     await ui.field('Detalle de incidencia').fill('Reprogramar el pedido')
     await capture('02-formulario')
   }
-  await waitAnalysis()
-  elapsed.analysisMs = Date.now() - at
   console.log('Editor y resultado', elapsed)
   assert.equal(await subject.inputValue(), 'Coordinación de vano V-01')
   await ui.see(/200 mm/)
@@ -94,9 +108,11 @@ async function main() {
   await canvas()
   await capture('04-descarte', false)
   await ui.click('Cerrar')
-  await ui.click('Revisar propuesta')
-  await ui.click('Aceptar propuesta')
-  await p.locator('dialog').waitFor({ state: 'hidden' })
+  if (offline) {
+    await ui.click('Revisar propuesta')
+    await ui.click('Aceptar propuesta')
+    await p.locator('dialog').waitFor({ state: 'hidden' })
+  }
   elapsed.acceptedMs = Date.now() - at
   assert.equal(await subject.inputValue(), 'Coordinación de vano V-01')
   await ui.sign()
@@ -136,7 +152,9 @@ async function main() {
   assert(!issued.content.sources.some((s) => s.code === 'A-107'))
   if (!cloud) {
     assert.equal(issued.content.form.priority, 'Alta')
-    assert.match(text, /Obra de ensayo/)
+    assert.match(text, /PROY-123/)
+    assert.doesNotMatch(text, /Ver anexo|ANTECEDENTES COMPLEMENTARIOS/)
+    assert(!text.replace(/\s+/g, ' ').includes(openingExample.replace(/\s+/g, ' ')))
     assert.match(text, /Reprogramar el pedido/)
     await ui.click('Registrar respuesta')
     const modal = p.locator('dialog')
@@ -197,7 +215,12 @@ async function main() {
   await capture('09-tres-casos')
   await ui.click('Nueva investigación')
   await ui.field('Observación de terreno').fill(openingExample)
-  await ui.click('Crear borrador ahora')
+  assert.deepEqual(await p.locator('.observation-actions button').allTextContents(), [
+    'Investigar antecedentes',
+  ])
+  await ui.click('Investigar antecedentes')
+  await waitAnalysis()
+  await ui.click('Crear RDI igualmente')
   await ui.field('Asunto').fill('Prueba móvil')
   await ui.click('Evidencias')
   await waitAnalysis()

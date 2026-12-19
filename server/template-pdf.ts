@@ -1,3 +1,5 @@
+import { displayRevision } from '../lib/revision'
+import { rdiDescription } from '../lib/rdi-description'
 import { dateOnly, followEvent } from '../lib/rdi-form'
 import fontkit from '@pdf-lib/fontkit'
 import { PDFDocument, PDFName, PDFNumber, rgb } from 'pdf-lib'
@@ -55,11 +57,12 @@ export async function renderCorporate(
   page.drawImage(await pdf.embedPng(image), { x: left, y: footer, width: w, height: h })
   const form = r.content.form,
     follow = followEvent(r)?.follow
+  const description = rdiDescription(r.content.background, r.content.text, r.content.sources)
   const values = {
     company: form?.company || '',
     projectId: form?.projectId || '',
-    contract: form?.contract || '',
-    contractId: form?.contractId || '',
+    contract: '',
+    contractId: '',
     recipient: form?.recipient || '',
     priority: form?.priority || '',
     required: dateOnly(form?.required),
@@ -70,17 +73,27 @@ export async function renderCorporate(
     responder: [follow?.responder, follow?.position, dateOnly(follow?.date)].filter(Boolean).join(' · '),
     assessment: follow?.outcome || '',
     distribution: follow?.distribution?.map((d) => d.name).join(', ') || '',
-    ...r.content,
+    // Allowlist only printable fields. Old observation boxes receive the
+    // technical narrative once if there is no separate description box.
+    subject: r.content.subject,
+    disciplines: r.content.disciplines,
+    background: description,
+    question: r.content.question,
+    text: template.boxes.some((box) => box.field === 'background') ? '' : description,
+    element: '',
+    location: '',
+    pending: '',
     site: site.name,
     author: r.author.name,
     folio: r.folio || 'Vista previa',
     date: r.issuedAt ? date(r.issuedAt) : 'Sin emitir',
     sources: r.content.sources
       .filter((s) => s.kind === 'used')
-      .map((s) => s.code + ' · Rev. ' + s.rev + ' · Pág. ' + s.page)
+      .map((s) => s.code + ' · Rev. ' + displayRevision(s.rev) + ' · Pág. ' + s.page)
       .join('\n'),
     signatures: r.signatures.map((s) => s.by.name + ' · v' + s.version + ' · ' + date(s.at)).join('\n'),
   }
+  let overflow = false
   const ink = rgb(0.066, 0.176, 0.263)
   for (const {
     field,
@@ -109,7 +122,8 @@ export async function renderCorporate(
       break
     }
     if (!drawn) {
-      const label = font.widthOfTextAtSize('Ver anexo', 7) <= available && bh * h >= 9 ? 'Ver anexo' : '*'
+      overflow = true
+      const label = '*'
       const size = Math.min(9, (bh * h) / 1.25, available / font.widthOfTextAtSize(label, 1))
       page.drawText(label, { font, size, x: start, y: top - size, color: ink })
     }
@@ -117,7 +131,7 @@ export async function renderCorporate(
   const note =
     (r.folio || 'Vista previa · Sin emitir') +
     (follow ? '    /    COPIA DE SEGUIMIENTO' : '') +
-    '    /    * Ver anexo completo'
+    (overflow ? '    /    * Campo completo en la ficha' : '')
   const size = Math.min(9, (width - 10) / font.widthOfTextAtSize(note, 1))
   page.drawRectangle({ x: 0, y: 0, width, height: footer, color: ink })
   page.drawText(note, {
