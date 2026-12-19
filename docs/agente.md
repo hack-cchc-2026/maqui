@@ -24,7 +24,36 @@ Las [herramientas del SDK](https://openai.github.io/openai-agents-js/guides/tool
 
 Para reducir lo enviado al proveedor se transmite la [imagen de cada página pertinente](https://developers.openai.com/api/docs/guides/file-inputs) como parte visual de la salida de una herramienta. El PDF íntegro se mantiene en el servidor. Los textos de observación, metadatos y consultas previas seleccionadas sí pueden salir al proveedor. Usa solamente datos ficticios o autorizados. El SDK trabaja con trazas desactivadas, `store: false` y sin registro del cliente HTTP. Las políticas de retención del proveedor se verifican por separado.
 
-Por investigación se permiten hasta 17 turnos, 22 llamadas de herramienta, diez vistas, 18 millones de caracteres de imagen y 110 segundos. La biblioteca admite hasta 120 fichas por catálogo y 80 emisiones para este piloto. Cada archivo admite hasta 16 MiB. Se devuelven como máximo dos peticiones de corrección de argumentos al agente. Una falla de acceso, representación o inferencia detiene la propuesta con un mensaje recuperable. Las referencias a documentos o emisiones se resuelven contra mapas efímeros de la ejecución.
+## Límites y recuperación
+
+Cada investigación aborda una observación. El agente selecciona antecedentes para responderla. Puede omitir documentos relevantes y no realiza una auditoría exhaustiva de la obra. Una referencia válida identifica una página consultada. El profesional debe comprobar que la página respalde la lectura.
+
+Si el agente no consigue terminar dentro de los límites, la interfaz muestra **Investigación incompleta**, el motivo y una acción sugerida. Se conserva la observación. El intento incompleto no genera una propuesta ni modifica los campos del borrador. Si todavía hay un resultado anterior, aparece identificado como tal. Al editar el contexto se invalida el resultado anterior porque cambia la consulta.
+
+| Límite por intento | Qué cuenta | Cómo continuar |
+| --- | --- | --- |
+| 10 vistas | Cada apertura válida por el agente, incluida una página repetida o un recorte. La vista 11 se detiene antes de leer el archivo. | Indica el código, la revisión, la página y el sector. Puedes abrir el PDF manualmente para localizar el detalle. |
+| 22 operaciones | Llamadas a herramientas, incluidas consultas a catálogos, verificaciones y llamadas que requieran corrección. | Separa los problemas y compara un elemento cada vez. |
+| 17 turnos | Interacciones del agente con el modelo. | Reduce la consulta a una pregunta concreta. |
+| 18.000.000 de caracteres | Suma de las imágenes codificadas para enviarlas al modelo. No equivale al tamaño de los PDF. | Señala el detalle mediante un recorte o limita las láminas de interés. |
+| 110 segundos | Duración total de la investigación. | Precisa una página o sector y vuelve a investigar. |
+| 18 segundos | Tiempo de una operación de herramienta. | Abre la lámina en el visor para comprobar que se pueda leer. |
+| 40 segundos | Tiempo por solicitud al proveedor. El cliente admite un reintento dentro del plazo total. | Espera un momento y reintenta. |
+| 2 correcciones | Solicitudes al agente para corregir argumentos o referencias. | Verifica el documento y aclara la observación. |
+| 120 fichas por catálogo | Documentos vigentes de obra y referencias generales se cuentan por separado al consultar cada catálogo. | Continúa en Documentación y redacta manualmente. Cambiar la pregunta no reduce el catálogo. |
+| 80 RDI emitidas | Total de emisiones al consultar el historial de la obra. | Busca antecedentes en el registro y continúa manualmente. |
+
+El visor manual y el OCR de la carga masiva no consumen vistas de Luna. Los límites de carga se detallan en la [guía de documentos](pdf.md#carga-masiva). El proveedor puede restringir temporalmente las solicitudes con HTTP 429. La interfaz distingue esa situación de los límites locales y de los problemas de registro en Supabase.
+
+### Ejemplo de recuperación
+
+Si se agotan las diez vistas, abre **Actividad antes de la interrupción** para consultar los pasos completados. En **Aportar contexto**, conserva la observación y añade una precisión como «Compara el ancho libre de V-01 entre los ejes B y C en la página 1 de A-103 rev. 04 y E-203 rev. 02». Pulsa **Actualizar y volver a investigar**. El agente comienza un intento nuevo y vuelve a comprobar los antecedentes. **Reintentar** conserva la consulta sin editar. Si no hay suficiente evidencia, revisa los originales antes de firmar.
+
+### Contrato y validación
+
+Los umbrales y mensajes se mantienen en `server/limits.ts`. Ante un límite, la respuesta JSON conserva el campo `error` y agrega `limit`. Si la transmisión NDJSON ya comenzó, se debe inspeccionar el último evento incluso cuando HTTP devuelve 200. Los eventos `activity` informan de pasos realizados y no son conclusiones técnicas. El error devuelve una explicación controlada sin incluir credenciales ni textos internos del proveedor.
+
+Las pruebas de `tests/limits.test.ts` cubren los umbrales, incluidas diez vistas válidas, la lectura 11 bloqueada, el agotamiento de turnos y el límite del proveedor simulado. `npm run e2e:limits` simula el evento final de una investigación interrumpida y verifica en Chromium la edición del contexto y el reintento. Los ensayos con planos sintéticos no certifican la precisión con documentos reales.
 
 ## Qué puede verificarse
 
@@ -32,9 +61,13 @@ Para una diferencia numérica se comparan elemento, sector, magnitud, dirección
 
 Un recorte aportado por el profesional es una selección humana. Luna recibe el recorte para inspección y puede solicitar el original. Cuando faltan coordenadas fiables, se abre la página completa. Una medida escrita por el usuario queda como declaración y no genera por sí sola respaldo gráfico.
 
-## Respaldo sin red
+## Trabajo sin red
 
-`RDIF_AI=demo` aplica reglas locales y muestra IA simulada. La lectura depende de la huella SHA-256 del PDF sintético completo, su código y su revisión. Una copia distinta con el mismo nombre no obtiene las lecturas del ensayo. Las coordenadas provienen de las muestras generadas. El recorte manual puede abrirse y registrarse, pero este modo no interpreta nuevas imágenes. La búsqueda usa conceptos, sinónimos y compatibilidad de ubicación sobre el historial de la obra.
+Al arrancar con `npm run local:offline`, la obra conserva los PDF cargados y la búsqueda de RDI previas. Se puede consultar el visor y redactar manualmente. La aplicación informa si hay que revisar los documentos a mano. No atribuye lecturas automáticas a los archivos de la obra.
+
+## Escenarios de prueba aislados
+
+En las pruebas con ejemplos, el ejecutor activa la IA simulada. La lectura depende de la huella SHA-256 del PDF sintético completo, su código y su revisión. Una copia distinta con el mismo nombre no obtiene las lecturas del ensayo. Las coordenadas provienen de las muestras generadas. El recorte manual puede abrirse y registrarse, pero este modo no interpreta nuevas imágenes. La búsqueda usa conceptos, sinónimos y compatibilidad de ubicación sobre el historial de la obra.
 
 En un ensayo limpio, la muestra de arquitectura y la de estructuras difieren en 200 mm. La copia de detalle está borrosa y el marco tiene otro criterio. Cargar `fixtures/A-103-05.pdf` con código A-103 y revisión 05 actualiza la comparación. Los dos anchos del vano pasan a ser equivalentes. Revisa siempre el historial de la obra antes de repetir la escena, porque una emisión previa podría devolver una coincidencia.
 

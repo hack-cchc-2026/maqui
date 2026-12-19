@@ -4,7 +4,7 @@ Ejecuta los comandos desde la carpeta que contiene `package.json`.
 
 ## Requisitos
 
-Usa Node.js 24 y npm. La versión de referencia está en `.nvmrc`. La aplicación usa PostgreSQL embebido con PGlite y guarda los archivos en el equipo. Puedes trabajar sin Docker y sin una cuenta de nube.
+Usa Node.js 24 y npm. La versión de referencia está en `.nvmrc`. La aplicación usa PostgreSQL embebido con PGlite y guarda los archivos en el equipo. Los ensayos sin conexión funcionan sin Docker y sin cuentas externas. El perfil con cuentas individuales requiere Supabase Auth y la configuración de Luna.
 
 En Arch Linux comprueba qué herramientas tienes instaladas.
 
@@ -26,39 +26,21 @@ npm ci --include=optional
 npm run doctor
 ```
 
-Para trabajar con recarga automática, ejecuta `npm run dev`. El modo predeterminado usa análisis simulado y no requiere claves.
+## Servidor con cuentas individuales
 
-Para probar una compilación local sin conexión, ejecuta estos dos comandos en orden.
+Crea un archivo privado `.env` con permisos 600 a partir de `.env.example` si todavía no existe. Define `SUPABASE_URL` y `SUPABASE_PUBLISHABLE_KEY` del proyecto de Auth, junto con `OPENAI_MODEL`, `OPENAI_API_KEY` y, para una pasarela compatible, `OPENAI_BASE_URL`. No uses claves de servicio. Configura Supabase Auth con registro por correo, confirmación obligatoria y una URL de retorno de confianza para esta instalación.
 
-```bash
-npm run build
-npm run local:offline
-```
+Ejecuta `npm run build` y luego `npm run local:account`. Para desarrollo usa `RDIF_DEV_PROFILE=account npm run dev`. Abre [RDI Facil](http://127.0.0.1:3241) y sigue el [alta de obra y equipo](README.md#empezar-con-una-obra). Comprueba el servidor con `curl -fsS http://127.0.0.1:3241/api/health`. El endpoint de trabajo devuelve 401 sin sesión. Detén la instancia con Ctrl+C o `npm run account:stop` en Linux antes de recompilar.
 
-Abre [RDI Facil](http://127.0.0.1:3241). La primera visita inicializa la obra de ejemplo. El menú de usuario permite cambiar entre los tres perfiles locales. Desde otra terminal comprueba el servicio con `curl -fsS http://127.0.0.1:3241/api/health`. Una respuesta HTTP 200 confirma que el servidor atiende solicitudes.
+La aplicación comparte la base PGlite en `.rdif-data/accounts/` entre usuarios de esta instalación. Crea sus tablas automáticamente. Esta carpeta tiene un bloqueo independiente y está excluida de Git. Al caducar la sesión se pide iniciar sesión de nuevo. Los nombres se guardan al primer ingreso y los permisos se consultan por obra en cada operación. Mantén las copias de seguridad y credenciales fuera de Git.
 
-Si el puerto está ocupado, usa por ejemplo `PORT=3242 npm run local:offline`. Cada carpeta de datos admite una sola instancia aunque cambies de puerto.
+## Pruebas aisladas
 
-## Análisis en línea opcional
-
-Crea la configuración privada solo si aún no existe.
-
-```bash
-test -e .env || install -m 600 .env.example .env
-```
-
-Configura `OPENAI_API_KEY` y `OPENAI_MODEL` en el servidor. Para un proveedor compatible con Responses, herramientas e imágenes, configura también `OPENAI_BASE_URL`. Mantén los secretos fuera de Git, de la consola y del cliente.
-
-Una vez compilado el proyecto, ejecuta `npm run local:luna`. Para desarrollo con recarga, usa `RDIF_DEV_PROFILE=luna npm run dev`. La investigación puede generar cargos y transmitir texto e imágenes al proveedor. Usa únicamente documentos autorizados.
-
-## Detener, cambiar de perfil y recuperar datos
-
-- Guarda los cambios y pulsa Ctrl+C en la terminal del servidor. En Linux puedes ejecutar `npm run local:stop` desde la raíz para detener el proceso local de este proyecto.
-- Detén el servidor antes de reinstalar dependencias, compilar o cambiar de modo. Espera a que se libere el bloqueo. No borres un bloqueo activo ni detengas procesos ajenos.
-- Los dos perfiles locales comparten `.rdif-data/demo/`. Para pasar al análisis simulado, ejecuta `npm run local:offline` y recarga el navegador. Los datos compartidos de Supabase permanecen separados.
-- Solo si se necesita una obra limpia, ejecuta `npm run demo:reset` con el servidor detenido. El comando archiva el directorio local marcado. Los datos iniciales se regeneran en el siguiente acceso.
+`npm run local:offline` y `npm run local:luna` pertenecen al entorno de ensayo con selector de perfiles, sin cuentas individuales. Usan otra base, `.rdif-data/local/`. No cargues documentos reales allí. Usa `npm run local:stop` para detener ese entorno. `npm run demo:reset` solo archiva los datos del ensayo. Para PostgreSQL, Storage y Auth remotos existe un perfil aparte descrito en [cloud.md](docs/cloud.md).
 
 ## Verificación
+
+Ejecuta las pruebas en una copia aislada si hay usuarios conectados al servidor. Instala las dependencias antes de compilar. Para los recorridos de navegador, compila primero con `npm run build`. La prueba `npm run e2e:limits` comprueba la recuperación de una consulta en móvil. Consulta la [tabla de límites](docs/agente.md#límites-y-recuperación).
 
 ```bash
 npm run typecheck
@@ -66,4 +48,19 @@ npm run lint
 npm test
 ```
 
-Con el proyecto compilado, ejecuta `npm run e2e` y `npm run e2e:revision`. Ambos usan bases temporales y navegadores aislados. Las variantes con Luna o Supabase requieren autorización para acceder a servicios externos. Si necesitas el perfil compartido, revisa la [configuración de Supabase](docs/cloud.md).
+Usa `npm run e2e:team` para comprobar el primer ingreso y los permisos con un proveedor de prueba local, y `npm run e2e:bulk` para probar la carga masiva y el OCR sin conexión. Después de compilar, `npm run e2e:empty` verifica el alta de la obra, la carga de un PDF y su persistencia tras reiniciar. Las pruebas `npm run e2e` y `npm run e2e:revision` activan ejemplos en bases temporales aisladas. Ninguna de las tres usa la obra local. Las variantes con Luna o Supabase requieren autorización para acceder a servicios externos. Si necesitas el perfil compartido, revisa la [configuración de Supabase](docs/cloud.md).
+
+## Diagnóstico del registro
+
+Si Supabase devuelve HTTP 429 al crear una cuenta, comprueba los registros de Auth. El código `over_email_send_rate_limit` corresponde a la cuota compartida de correos del proyecto. Comprueba si la cuenta se creó y espera a que haya cuota antes de repetir el registro. El acceso pendiente de Equipo se mantiene hasta el primer ingreso verificado. No incluyas en informes públicos direcciones de correo, enlaces de confirmación ni tokens.
+
+## Acceso remoto temporal del MVP
+
+Cloudflare Access y el túnel corresponden únicamente a la demostración del Hack CChC 2026. Para trabajar desde el PC anfitrión basta con el servicio local y la cuenta de Supabase. Consulta [cómo entrar y retirar el acceso remoto](docs/acceso-mvp.md).
+
+La instancia con cuentas escucha en la interfaz local. El servicio de usuario `maqui-rdi-tunnel.service` se conecta a Cloudflare y depende de `maqui-rdi-local.service`. El conector acepta solo el dominio protegido por Access. Ambos servicios y sus credenciales se configuran fuera de Git. Para volver a iniciarlos después de reiniciar el equipo, usa `systemctl --user start maqui-rdi-tunnel.service`. Verifica los dos con `systemctl --user is-active maqui-rdi-local.service maqui-rdi-tunnel.service`.
+
+- Para cerrar de inmediato el acceso remoto y conservar la aplicación local, usa `systemctl --user stop maqui-rdi-tunnel.service`.
+- Antes de recompilar detén ambos servicios. Tras compilar comprueba primero la aplicación local y luego el túnel. Nunca conectes este túnel a un perfil de ensayo.
+- La configuración remota exige `RDIF_ACCESS_HOST`, `RDIF_ACCESS_TEAM` y `RDIF_ACCESS_AUD` en el proceso del servidor. Mantén el token del conector fuera del repositorio. El servidor valida la firma, el emisor, el destinatario y la vigencia de la identidad y compara el correo con la sesión de Supabase.
+- Para dar acceso remoto a otra persona, registra su correo en Equipo y en la lista de correos permitidos de la política de Cloudflare Access. La lista de Cloudflare es independiente. Al retirar a alguien, quita también su correo de Access y revoca sus sesiones. El permiso de carga se sigue gestionando por obra.

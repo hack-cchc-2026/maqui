@@ -1,6 +1,16 @@
 # Servidor de RDI Facil
 
-La aplicación trabaja con una obra por sesión y un caso por RDI. La observación puede separar varios casos. El profesional abre el borrador de cada uno en forma independiente. Comparten el motor de reglas de [workflow.ts](../server/workflow.ts) el perfil con PostgreSQL remoto y ambos ensayos con PGlite.
+La aplicación trabaja con una obra por sesión y un caso por RDI. La observación puede separar varios casos. El profesional abre el borrador de cada uno en forma independiente. Comparten el motor de reglas de [workflow.ts](../server/workflow.ts) el perfil con PostgreSQL remoto y ambos modos locales con PGlite.
+
+## Cuentas individuales con base local
+
+El perfil `account` exige correo confirmado por Supabase Auth. El servidor obtiene la identidad mediante `getUser`, registra la huella de la sesión y entrega la cookie HTTP-only. El cierre elimina la huella local y solicita revocación al proveedor. No se admiten perfiles de ensayo ni se usa el rol de los metadatos de usuario.
+
+El primer inicio verificado reserva la administración mediante una fila única de `rdif.installation`. La reserva persiste al reiniciar. Si había obras, se toma al primer creador registrado. `newSite` verifica esta asignación en el servidor. El resto de personas sin obra reciben `needsSite` y esperan un alta.
+
+El administrador de cada obra usa `assignMember` con correo, cargo y `canUpload`. Los correos aún desconocidos se registran en `rdif.pending_members` hasta que Supabase confirme la identidad en el primer ingreso. `cancelMember` cancela un alta pendiente. `changeMember` actualiza el cargo o el permiso de carga, o revoca el acceso. Solo se admiten terreno y oficina técnica. El registro de asignaciones y permisos queda en `rdif.membership_log`. Cada carga, incluida una nueva revisión, valida la membresía bajo el bloqueo de la obra. El permiso no cambia las firmas ni los cargos.
+
+La migración `003_local_accounts.sql` se aplica únicamente en la base local de cuentas. El resto de esta guía también cubre el entorno de ensayo y el perfil remoto.
 
 ## Aprobaciones del piloto
 
@@ -24,21 +34,22 @@ La aplicación trabaja con una obra por sesión y un caso por RDI. La observaci�
 
 Las rutas se ejecutan en Node.js y entregan respuestas privadas sin caché. Las solicitudes de trabajo llevan `userId` y `siteId` esperados, excepto el ingreso y la salida. El servidor resuelve identidad, membresía activa y rol por separado. Los campos admitidos se definen en [input.ts](../server/input.ts), y el formato de las respuestas en [types.ts](../lib/types.ts).
 
-- `GET /api/work` entrega la obra, sus documentos, las investigaciones propias o con RDI y el registro de RDI visible. En el ensayo local inicializa el perfil de terreno. En Supabase requiere sesión individual.
+- `GET /api/work` entrega la obra, sus documentos, las investigaciones propias o con RDI y el registro de RDI visible. Si la base local está vacía devuelve `needsSite: true`. Si ya hay obra, la sesión local se inicia en oficina técnica. En Supabase requiere sesión individual.
 - `POST /api/work` recibe JSON con una acción y sus parámetros. Salvo el cierre de sesión, devuelve el espacio actualizado. Los errores tienen una propiedad `error` preparada para mostrar al profesional.
 - `GET /api/file?doc=ID` abre una revisión exacta. `?preview=ID` prepara la vista actual de una RDI y `?rdi=ID` accede al archivo emitido. El servidor comprueba el acceso a la obra en cada lectura.
 
 | Acción | Parámetros adicionales |
 |---|---|
+| `createSite` | Solo al iniciar una base local vacía, desde el mismo origen. Nombre de obra en `name` y nombres opcionales en `names` con `field`, `office` y `admin`. Crea la obra y los tres perfiles en una transacción y abre la sesión de oficina técnica. |
 | `login`, `logout` | Correo en `email` y contraseña en `password` al ingresar a Supabase. |
-| `site`, `profile` | `id` de obra o de identidad ficticia local. El selector de perfil está deshabilitado en la nube. |
+| `site`, `profile` | `id` de obra o de perfil local. El selector de perfil está deshabilitado en la nube. |
 | `split` | `text` y `requestId` UUID. Un reintento idéntico devuelve los mismos `ids`. |
 | `context` | `id` de caso y observación completa en `text`. Se invalida su hallazgo anterior y se conserva el borrador aparte. |
 | `analyze` | `id` de caso y `crop` opcional con revisión, página desde 1 y región normalizada. La inferencia ocurre fuera de la transacción. Una respuesta tardía se descarta si el caso cambió, se cerró o se inició otro análisis. |
 | `create`, `dismiss` | Un solo `id` de caso. Crear devuelve el identificador del borrador en `focus`. Un caso con documento se cierra desde su ficha. |
 | `save` | `id` de RDI, `state`, `version` y `content`. No se aceptan fuentes inventadas o descartadas. |
 | `sign`, `issue`, `return`, `close`, `justify` | `id` de RDI, `state`, `version`. Devolver, cerrar y justificar requieren `reason`. Justificar requiere además `currentIds`. |
-| `upload` | Formulario multipart con `file`, `code`, `rev`, `title`, `type` y `discipline`. Máximo 16 MiB y 100 páginas. Oficina y administración pueden agregar revisiones, con conservación de las anteriores. |
+| `upload` | Formulario multipart con `file`, `code`, `rev`, `title`, `type` y `discipline`. Máximo 16 MiB y 100 páginas. Administración y los miembros con permiso de carga pueden agregar revisiones, con conservación de las anteriores. |
 
 ## Verificación y límites
 

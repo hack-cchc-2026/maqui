@@ -6,22 +6,41 @@ RDI Facil permite registrar una observación de obra, contrastar planos y especi
 
 ## Ejecutar en local
 
-Con Node.js 24 y npm, ejecuta desde la raíz del proyecto.
+Usa Node.js 24 y configura las variables del servidor según [AGENTS.md](AGENTS.md). Para iniciar con cuentas individuales y Supabase Auth, ejecuta desde la raíz del proyecto
 
-```bash
+~~~bash
 npm ci --include=optional
-npm run dev
-```
+npm run build
+npm run local:account
+~~~
 
-Abre [http://127.0.0.1:3241](http://127.0.0.1:3241). El entorno local incluye datos ficticios y análisis simulado.
+En el PC que ejecuta el servidor, abre [RDI Facil](http://127.0.0.1:3241) e inicia sesión con tu cuenta de Supabase. Si ya administras la instalación, usa la cuenta original. La propiedad del equipo no otorga permisos en la aplicación.
 
-Consulta [AGENTS.md](AGENTS.md) para configurar la aplicación, elegir el modo de análisis, ejecutar pruebas y detener el servidor.
+### Acceso remoto temporal del Hack CChC 2026
 
-## Probar la demostración
+Durante el MVP, el equipo puede acceder a esta misma instalación mediante Cloudflare Tunnel y Cloudflare Access. El acceso local funciona sin el túnel. Consulta la [guía de acceso y cierre de la demo](docs/acceso-mvp.md).
 
-Abre el ejemplo del vano V-01 y compara los planos de arquitectura y estructuras. En la obra inicial, A-103 indica 1.200 mm y E-203 indica 1.000 mm. Revisa las fuentes, prepara el borrador y cambia de perfil desde el menú de usuario para completar las firmas y descargar el PDF.
+## Empezar con una obra
 
-Para probar un cambio de plano, sigue la [guía del visor](docs/pdf.md) y carga la [revisión 05 de A-103](fixtures/A-103-05.pdf). Esta revisión corrige la diferencia de 200 mm.
+1. Elige **Crear cuenta**, indica tu nombre, correo y una contraseña de al menos diez caracteres. Confirma el correo y vuelve a la aplicación para iniciar sesión.
+2. La primera cuenta que inicia sesión con correo verificado queda como administradora de la instalación. Solo esa cuenta crea obras. Regístrala antes de dar acceso al equipo.
+3. En **Equipo**, asigna por correo el cargo de oficina técnica o terreno y marca **Subir documentación** según corresponda. Si la persona aún no ha entrado, quedará pendiente hasta su primer ingreso con ese correo confirmado. Comunícale el acceso directamente. La aplicación no envía invitaciones ni comparte contraseñas.
+4. Para cambiar permisos o quitar el acceso, abre **Equipo** en la obra correspondiente. Si la otra persona ya tenía abierta la aplicación, puede pulsar **Actualizar** para ver sus nuevas opciones. El servidor comprueba el permiso al guardar cada archivo.
+5. En **Documentación**, elige **Cargar documento** o [Carga masiva](docs/pdf.md#carga-masiva). Verifica el tipo, la especialidad, el título, el código y la revisión antes de guardar. Cada PDF admite hasta 16 MiB y 100 páginas. Al investigar o crear borradores, Luna puede recibir texto e imágenes. Usa material autorizado.
+
+| Cargo | Responsabilidades |
+| --- | --- |
+| Terreno | Crear RDI y firmar sus propios borradores. Carga desactivada por defecto. |
+| Oficina técnica | Crear sus propias RDI, revisar las de terreno, firmar o devolver. Carga activada por defecto. |
+| Administración | Gestionar el equipo y documentos, hacer la revisión final, devolver, firmar y emitir. |
+
+Supabase Auth comprueba la identidad. Las obras, los permisos, el historial y los PDF se guardan en este servidor. Las cuentas deben conectarse a la misma instalación. El servidor local escucha en la interfaz de bucle local. Para probar varias personas en un equipo, usa perfiles de navegador separados. Las firmas registran aprobaciones internas por cuenta, cargo y versión.
+
+## Si Luna no termina una investigación
+
+El agente estudia una observación concreta. Puede abrir hasta diez vistas por intento. Una página completa y un recorte de la misma página cuentan como dos vistas. Si aparece **Investigación incompleta**, consulta la actividad y usa **Aportar contexto** para indicar el código, la página y el sector. La observación se conserva. Antes de firmar, contrasta las referencias con las láminas originales.
+
+Consulta los [límites y las opciones de recuperación](docs/agente.md#límites-y-recuperación).
 
 ## Documentación técnica
 

@@ -1,6 +1,20 @@
 # Documentación y exportación en RDI Facil
 
-## Ensayo del vano
+## Documentos de la obra
+
+La biblioteca se inicia vacía. Administración y quienes tengan permiso de carga pueden [cargar los PDF de la obra](../README.md#empezar-con-una-obra). La carga guarda el archivo original y comprueba que pueda abrirse. El análisis en línea empieza al investigar, crear un borrador con análisis o volver a consultar una fuente.
+
+## Carga masiva
+
+Selecciona o arrastra varios PDF en **Documentación → Carga masiva**. El navegador examina el nombre, el título interno y el texto de las dos primeras páginas mediante [PDF.js](https://mozilla.github.io/pdf.js/api/draft/module-pdfjsLib-PDFDocumentProxy.html). Si encuentra menos de 20 caracteres en la primera, intenta leerla con [Tesseract.js](https://github.com/naptha/tesseract.js/blob/master/docs/api.md) en español. El motor y el diccionario se sirven desde esta instalación. La clasificación no requiere enviar archivos a un proveedor externo.
+
+El catálogo reconoce convenciones como A-103-05, EETT, NCh y OGUC. El tipo y la especialidad se pueden corregir. Si no hay datos suficientes, completa código y revisión. La lectura óptica de un plano puede confundir números o letras, especialmente si su rótulo es pequeño. La revisión humana sigue el criterio de [revisión de láminas de Autodesk](https://help.autodesk.com/cloudhelp/ENU/Build-Sheets/files/sheets-upload-publish/Review_Edit_Sheet_Numbers_Autodesk_Build.html). Estas sugerencias no acreditan medidas ni reemplazan el documento original.
+
+**Editar en conjunto** aplica tipo y especialidad a los documentos pendientes y rellena solo las revisiones vacías. Se bloquean las parejas de código y revisión repetidas. Cada PDF genera un documento con una revisión. Se guarda en orden de lista y la última revisión de cada código queda vigente. Un error no revierte los archivos guardados. Corrige o quita las filas con problemas y reintenta las pendientes.
+
+## Caso de prueba automatizado
+
+El escenario siguiente se ejecuta en bases temporales mediante `npm run e2e` y `npm run e2e:revision`. Los PDF de prueba se mantienen separados de la obra local.
 
 En Edificio Los Robles, investiga el vano V-01 del baño del departamento 304, torre B, piso 3, entre los ejes B y C. Abre **Comparar láminas**. Contrasta el código, revisión, ubicación y las puntas de ambas flechas. La medida corresponde al ancho libre horizontal entre las caras interiores de obra gruesa.
 
