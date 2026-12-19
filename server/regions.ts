@@ -1,8 +1,19 @@
 import { createHash } from 'node:crypto'
 import { execFile } from 'node:child_process'
+import { asksForTitle, titleBlock, relevance } from './drawing'
+import { fold } from './topics'
 import type { Rect } from '../lib/types'
 
-export type Label = { text: string; x: number; y: number }
+export type Label = {
+  text: string
+  x: number
+  y: number
+  vertical?: boolean
+  w?: number
+  h?: number
+  sideways?: boolean
+  uprightBox?: Rect
+}
 export type Region = { text: string; rect: Rect }
 
 const ignored = new Set(
@@ -17,11 +28,12 @@ const terms = (s: string) =>
     .toLowerCase()
     .replace(/\b([a-z]{1,3})-?0*(\d+)\b/g, '$1$2')
     .replace(/\btapacan(?:es)?\b/g, 'tapaca')
-    .replace(/\btubos?\b/g, 'tub')
+    .replace(/\b(?:pasamanos?|barandillas?)\b/g, 'baranda')
+    .replace(/\b(?:tubular|tubos?)\b/g, 'tub')
     .replace(/\brotulo\b/g, 'contenido')
     .replace(/\bsimbologia\b/g, 'leyenda')
     .match(/[a-z]+\d*/g)
-    ?.filter((w) => !ignored.has(w) && (w.length >= 4 || w === 'tub' || /\d/.test(w)))
+    ?.filter((w) => !ignored.has(w) && (w.length >= 4 || w === 'tub' || w === 'osb' || /\d/.test(w)))
     .map((w) => w.replace(/([aeiou])s$/, '$1')) ?? []
 
 function contains([x, y, w, h]: Rect, p: Label) {
@@ -45,9 +57,186 @@ function describe(rect: Rect, rows: Label[], anchor?: Label): Region {
   }
 }
 
+// Candidate vertical strings beside a uniquely labelled window elevation.
+// Coordinates only associate printed labels. They never give a distance or unit.
+export type VerticalHint = { code: string; lower: string; upper: string; total: string }
+export function verticalHints(rows: Label[], codes: string[]): VerticalHint[] {
+  const hints: VerticalHint[] = []
+  const numbers = rows.filter((r) => r.vertical && /^\d{1,5}(?:[.,]\d{1,4})?$/.test(r.text))
+  for (const code of new Set(codes.filter((c) => /^V\d+$/.test(c)).slice(0, 12))) {
+    const labels = rows.filter((r) => r.text.toUpperCase().match(/^V[- ]?0*(\d+)\b/)?.[1] === code.slice(1))
+    if (labels.length !== 1) continue
+    const anchor = labels[0]
+    if (
+      !rows.some(
+        (r) =>
+          /\bventana/i.test(r.text) && Math.abs(r.x - anchor.x) < 0.045 && Math.abs(r.y - anchor.y) < 0.035,
+      )
+    )
+      continue
+    const nearby = numbers.filter(
+      (r) => r.x >= anchor.x - 0.04 && r.x <= anchor.x + 0.012 && r.y < anchor.y && r.y >= anchor.y - 0.25,
+    )
+    if (nearby.length !== 3) continue
+    const [upper, total, lower] = nearby.sort((a, b) => a.y - b.y)
+    if (
+      Math.abs(upper.x - lower.x) > 0.002 ||
+      Math.abs(total.x - upper.x) < 0.003 ||
+      total.y - upper.y < 0.003 ||
+      lower.y - total.y < 0.003
+    )
+      continue
+    hints.push({ code, lower: lower.text, upper: upper.text, total: total.text })
+  }
+  return hints
+}
+
+// Keep adjacent elevations together, with their top dimensions and bottom captions.
+// Fall back to the general search window for scattered or ambiguous labels.
+function elevationFocus(rows: Label[], anchors: Label[], hints: VerticalHint[]): Rect | undefined {
+  if (!hints.length || anchors.length !== hints.length) return
+  const xs = anchors.map((r) => r.x),
+    ys = anchors.map((r) => r.y)
+  if (Math.max(...ys) - Math.min(...ys) > 0.035 || Math.max(...xs) - Math.min(...xs) > 0.42) return
+  const right = Math.max(...xs)
+  const top = Math.min(...ys)
+  const x = Math.max(0, Math.min(...xs) - 0.035),
+    y = Math.max(0, top - 0.185)
+  const adjacent = rows.filter(
+    (r) =>
+      r.vertical &&
+      r.x > right + 0.067 &&
+      r.x < right + 0.14 &&
+      r.y >= y &&
+      r.y < top &&
+      /^\d+(?:[.,]\d+)?$/.test(r.text),
+  )
+  const end = Math.min(1, right + 0.131, ...adjacent.map((r) => r.x - 0.009))
+  return [x, y, end - x, Math.min(1, Math.max(...ys) + 0.026) - y]
+}
+
+// Margins are fractions of the page. A short legend needs the neighbouring
+// rows and symbol, a leader callout needs more of the construction to its left.
+function calloutBox(row: Label, rows: Label[], stamp?: { x: number; y: number }): Rect {
+  const t = fold(row.text)
+  const legend =
+    /\d+\s*\/\s*\d+/.test(t) &&
+    rows.some(
+      (r) => Math.abs(r.x - row.x) < 0.06 && r.y <= row.y && /\b(?:simbologia|leyenda)\b/.test(fold(r.text)),
+    )
+  const technical = /(?:[ø⌀]|\bg[ -]?\d+|\d\s*(?:mm|cm|lb)\b)/.test(t)
+  const line = Math.min(0.012, Math.max(0.003, row.h || 0.006))
+  const w = Math.min(0.17, row.w || 0.05)
+  let left = 0.125,
+    top = 0.18,
+    right = 0.155,
+    bottom = 0.14
+  if (legend) {
+    left = 0.032
+    right = Math.max(0.078, w + 0.026)
+    top = Math.max(0.04, line * 6)
+    bottom = top
+  } else if (technical) {
+    left = Math.max(0.085, line * 19)
+    right = w + 0.025
+    top = Math.max(0.065, line * 12)
+    bottom = Math.max(0.099, line * 21)
+    if (/\bg[ -]?\d+/.test(t)) bottom = Math.max(bottom, 0.14)
+    const cluster = rows.filter(
+      (r) =>
+        Math.abs(r.x - row.x) < 0.075 &&
+        Math.abs(r.y - row.y) < 0.052 &&
+        /[ø⌀]|\d\s*(?:mm|cm|lb)\b/.test(fold(r.text)),
+    )
+    if (cluster.length > 1) {
+      left += Math.max(0, ...cluster.map((r) => row.x - r.x))
+      right = Math.max(right, ...cluster.map((r) => r.x - row.x + (r.w || 0.05) + 0.022))
+      bottom = Math.max(bottom, ...cluster.map((r) => r.y - row.y + 0.088))
+    }
+  }
+  // Keep the identity of the detail when the proposed edge cuts through
+  // its caption. Include the adjacent detail number, never a distant title.
+  if (technical && !legend) {
+    const captions = rows.filter(
+      (r) =>
+        r.w &&
+        !r.sideways &&
+        !r.vertical &&
+        /^detalle\b/.test(fold(r.text)) &&
+        r.y >= row.y &&
+        r.y <= row.y + bottom &&
+        r.x < row.x - left &&
+        r.x + r.w > row.x - left &&
+        row.x - left - r.x < 0.04,
+    )
+    if (captions.length === 1) left = row.x - captions[0].x + 0.018
+  }
+  const x = Math.max(0, row.x - left),
+    y = Math.max(0, row.y - top)
+  const edge = stamp && row.y + bottom > stamp.y && row.x + w < stamp.x ? stamp.x : 1
+  return [x, y, Math.min(edge, row.x + right) - x, Math.min(1, row.y + bottom) - y]
+}
+
+// Highlight only literal, corroborated labels. No inferred distances, text
+// overlays or modifications to the image passed to either reader.
+export function highlights(rows: Label[], area: Rect, claim: string): Rect[] {
+  const [x, y, w, h] = area
+  const normal = (s: string) =>
+    fold(s)
+      .replace(/(\d),(?=\d)/g, '$1.')
+      .replace(/(\d)\.0+(?=\D|$)/g, '$1')
+      .replace(/(\.\d*?[1-9])0+(?=\D|$)/g, '$1')
+      .replace(/(\d)\s+(?=mm\b|cm\b|m\b)/g, '$1')
+      .replace(/\bg[- ]+(?=\d)/g, 'g')
+  const numbers = (s: string) => normal(s).match(/(?:\bg\d+|\d+\/\d+|\d+(?:\.\d+)?(?:mm|cm|m|lb)?)/g) ?? []
+  const facts = new Set(numbers(claim))
+  const marks: Rect[] = []
+  const repeated = new Set<string>()
+  for (const r of rows) {
+    if (!r.w || !r.h || r.text.length > 85 || !contains(area, r)) continue
+    if (r.vertical ? !r.uprightBox : r.sideways) continue
+    if (repeated.has(normal(r.text))) continue
+    const values = numbers(r.text)
+    if (
+      !values.some(
+        (v) =>
+          (facts.has(v) && /^(?:g\d+|\d+\/\d+|\d+(?:\.\d+)?(?:mm|cm|m|lb))$/.test(v)) ||
+          (/^\d+[.,]\d+$/.test(r.text) && facts.has(v + 'm')),
+      )
+    )
+      continue
+    const [bx, by, bw, bh] = r.uprightBox ?? [r.x, r.y - r.h * 1.09, r.w, r.h * 1.38]
+    const px = r.vertical ? 0.00055 : 0.0016
+    const py = r.vertical ? 0.0018 : 0
+    const l = (bx - x - px) / w,
+      t = (by - y - py) / h,
+      rw = (bw + 2 * px) / w,
+      rh = (bh + 2 * py) / h
+    if (l >= 0 && t >= 0 && l + rw <= 1 && t + rh <= 1 && rw < 0.9 && rh < 0.3 && marks.length < 6) {
+      marks.push([l, t, rw, rh])
+      repeated.add(normal(r.text))
+    }
+  }
+  return marks
+}
+
 // Las coordenadas solo seleccionan una vista. Nunca deducir magnitudes geométricas de ellas.
 export function spatialIndex(rows: Label[], codes: string[], query: string) {
   const wanted = new Set(terms(query.slice(0, 2000)))
+  const titleQuery = asksForTitle(query)
+  const stamp = titleQuery ? undefined : titleBlock(rows)
+  const body = stamp ? rows.filter((r) => r.x < stamp.x || r.y < stamp.y) : rows
+  const fit = relevance(
+    query,
+    body.map((r) => r.text).join(' '),
+    stamp
+      ? rows
+          .filter((r) => r.x >= stamp.x && r.y >= stamp.y)
+          .map((r) => r.text)
+          .join(' ')
+      : '',
+  )
+  rows = body
 
   const labels: string[] = []
   const anchors: Label[] = []
@@ -86,8 +275,14 @@ export function spatialIndex(rows: Label[], codes: string[], query: string) {
     .slice(0, 160)
   for (const candidate of shortlist) {
     const { row } = candidate
+    if (candidate.keys.length >= 2) candidate.score += 1.5
+    if (
+      /\d/.test(row.text) &&
+      candidate.keys.some((k) => ['interruptor', 'osb', 'cimiento', 'tub', 'baranda'].includes(k))
+    )
+      candidate.score += 2
     if (candidate.keys.includes('contenido')) candidate.score += 3
-    if (wanted.has('diametro') && /[øØ⌀]/.test(row.text)) candidate.score += 3
+    if (wanted.has('diametro') && /[øØ⌀]/.test(row.text)) candidate.score += 5
     const context = new Set<string>()
     for (const other of shortlist) {
       if (Math.abs(other.row.x - row.x) < 0.12 && Math.abs(other.row.y - row.y) < 0.14)
@@ -99,15 +294,20 @@ export function spatialIndex(rows: Label[], codes: string[], query: string) {
   for (const { row } of shortlist.sort((a, b) => b.score - a.score)) {
     if (regions.length >= 4) break
     if (regions.some((r) => contains(r.rect, row))) continue
-    const rect: Rect = [
-      Math.min(0.72, Math.max(0, row.x - 0.125)),
-      Math.min(0.68, Math.max(0, row.y - 0.18)),
-      0.28,
-      0.32,
-    ]
+    const rect = calloutBox(row, rows, stamp)
     regions.push(describe(rect, rows, row))
   }
-  return { focus: regions[0]?.rect, regions, labels: labels.slice(0, 10) }
+  const hints = verticalHints(rows, codes)
+  return {
+    focus: fit === 'stamp' ? undefined : (elevationFocus(rows, anchors, hints) ?? regions[0]?.rect),
+    fit,
+    // Kept on the server only. A crop never inherits unrelated page text.
+    detailRows: (rect: Rect) => rows.filter((r) => contains(rect, r)),
+    inStamp: ([x, y, w, h]: Rect) => !!stamp && x + w * 0.12 >= stamp.x && y + h * 0.12 >= stamp.y,
+    regions,
+    labels: labels.slice(0, 10),
+    verticalHints: hints,
+  }
 }
 
 // Proceso aislado para poder terminar el worker WASM incluso ante imágenes complejas.

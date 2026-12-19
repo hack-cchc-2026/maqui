@@ -25,6 +25,8 @@ export type Source = {
   rev: string
   page: number
   rect?: Rect
+  attached?: true
+  marks?: Rect[] // relativas al recorte, sin alterar el PDF original
   kind: 'used' | 'consulted' | 'discarded'
   note: string
   value?: string
@@ -51,6 +53,7 @@ export type Issue = Topic & {
   finding?: Finding
   closed?: boolean
   context?: string
+  clarification?: { previous: string; question: string; reply: string }
 }
 export type Content = Topic & { background: string; question: string; pending: string; sources: Source[] }
 export type State = 'draft' | 'office' | 'admin' | 'returned' | 'approved' | 'issued' | 'closed'

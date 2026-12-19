@@ -97,7 +97,7 @@ function lengths(raw: string, level = false) {
       return nm
     })
 }
-function scalar(raw: string, level = false) {
+export function scalar(raw: string, level = false) {
   const values = lengths(raw, level)
   need(values.length === 1, 'Indica una sola longitud por lectura.')
   return values[0]

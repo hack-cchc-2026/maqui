@@ -3,7 +3,7 @@ import { createHash } from 'node:crypto'
 import { MAX_DOCUMENT_PAGES } from '../lib/document-limits'
 
 type Page = { page: number; text: string; ocr?: boolean }
-type Hit = { page: number; snippet: string; score: number }
+type Hit = { page: number; snippet: string; score: number; matches: number }
 
 // Sin shell, archivos temporales, claves del servidor ni rutas derivadas del documento.
 function pipe(exe: string, args: string[], input: Uint8Array, timeout: number) {
@@ -105,6 +105,9 @@ export async function indexPdf(bytes: Uint8Array): Promise<Page[]> {
 
 const stop = new Set(
   (
+    'al de en el la se me le mi su un lo es no ha ya si son hay mas muy les po asi tengo tenemos mismo misma tambien ' +
+    'pedido estoy estamos preparar detenido detenida pausa antes falta diferencia difieren distinto distintos distinta distintas ' +
+    'pide figura necesito armar llego llegaron trata requiere considerar confirmar aclarar capataz taller compra compras ' +
     'para por los las del una uno que con sin como entre segun sobre bajo esta este ese esa ' +
     'plano detalle obra sede proyecto especificacion especificaciones tecnica tecnicas eett cuadro correspondiente corresponde ' +
     'indica tiene asignado asignados revisa revisar dice coincide coinciden aparece sale partida documento encuentra estructural'
@@ -116,8 +119,9 @@ function tokens(text: string) {
       .toLowerCase()
       .normalize('NFD')
       .replace(/\p{M}/gu, '')
-      .replace(/\b([a-z])-?0*(\d+)\b/g, '$1$2')
-      .match(/[a-z]+\d*|\d+(?:\.\d+)+|\d+[a-z]+/g) ?? []
+      .replace(/\b(\d+(?:[.,]\d+)?)\s+(mm|cm|kg|mpa)\b/g, '$1$2')
+      .replace(/\b([a-z]{1,4})-?0*(\d+)\b/g, '$1$2')
+      .match(/[a-z]+\d*|\d+(?:[.,]\d+)?[a-z]+|\d+(?:\.\d+)+/g) ?? []
   )
     .filter((w) => w.length > 1 && !stop.has(w))
     .map((w) => w.replace(/iones$/, 'ion').replace(/([aeiou])s$/, '$1'))
@@ -128,10 +132,10 @@ function tokens(text: string) {
 const concepts = new Map<string, string>()
 for (const group of [
   'cimiento fundacion zapata cimentacion',
-  'hormigon hormigones concreto hormigonado',
+  'hormigon hormigones concreto hormigonado hormigonar',
   'grado resistencia',
   'baranda pasamano barandilla',
-  'tubo tubular tuberia',
+  'tub tubo tubular tuberia',
   'techumbre cubierta techo caballete',
   'bastidor marco armazon',
   'porton portones reja',
@@ -147,6 +151,10 @@ for (const group of [
   'radier losa',
   'impermeabilizacion membrana barrera',
   'interruptor apagador',
+  'leyenda simbologia',
+  'galvanizado galvanizada',
+  'accesibilidad accesible',
+  'electrico electrica electricidad',
   'griferia llave',
   'arriostramiento diagonal contraviento',
   'desague alcantarillado sanitaria',
@@ -175,6 +183,40 @@ function pageVector(text: string) {
   }
   return v
 }
+// Reuse the expensive tokenization of overlapping windows across queries.
+// Bound both the number of pages and the total number of retained terms.
+const passages = new Map<
+  string,
+  {
+    windows: { start: number; heading: boolean; line: Map<string, number>; nearby: Map<string, number> }[]
+    cost: number
+  }
+>()
+let passageCost = 0
+function windowsFor(compact: string) {
+  const key = createHash('sha256').update(compact).digest('hex')
+  const cached = passages.get(key)
+  if (cached) return cached.windows
+  const windows = []
+  let cost = 0
+  for (const m of compact.matchAll(/[^\n]{1,240}/g)) {
+    const line = vector(m[0])
+    const nearby = vector(compact.slice(m.index, m.index + 240))
+    cost += line.size + nearby.size + 4
+    windows.push({ start: m.index, heading: /^\s*\d+(?:\.\d+)+\s/.test(m[0]), line, nearby })
+  }
+  if (cost <= 18000) {
+    passages.set(key, { windows, cost })
+    passageCost += cost
+    for (const [k, v] of passages) {
+      if (passageCost <= 160000 && passages.size <= 480) break
+      passages.delete(k)
+      passageCost -= v.cost
+    }
+  }
+  return windows
+}
+
 export function searchPages(pages: Page[], query: string, limit: number): Hit[] {
   const queryVec = vector(query.slice(0, 2000))
   if (!queryVec.size || limit <= 0) return []
@@ -182,7 +224,7 @@ export function searchPages(pages: Page[], query: string, limit: number): Hit[] 
   const weights = new Map<string, number>()
   for (const term of queryVec.keys()) {
     const freq = docs.filter((d) => d.v.has(term)).length
-    const boost = term.startsWith('@') ? 0.48 : /\d/.test(term) ? 1.6 : 1
+    const boost = term.startsWith('@') ? 0.48 : /\d/.test(term) ? 2.5 : 1
     weights.set(term, boost * Math.log(1 + (docs.length + 0.5) / (freq + 0.5)))
   }
   function score(v: Map<string, number>) {
@@ -193,27 +235,43 @@ export function searchPages(pages: Page[], query: string, limit: number): Hit[] 
     }
     return sum
   }
+  const literal = [...queryVec.keys()].filter((k) => !k.startsWith('@'))
+  // A drawing code can refer to several trades. Reward a nearby noun, not
+  // repeated isolated symbols on a floor plan or structural grid.
+  const codes = literal.filter((t) => /^[a-z]{1,4}\d+$/.test(t))
+  const elements = literal.filter((t) =>
+    /^(?:puerta|ventana|viga|pilar|vano|columna|ducto|ramal|tablero|circuito|poste|camara|tramo|punto|eje)$/.test(
+      t,
+    ),
+  )
   const hits: Hit[] = []
   for (const { page, text, v } of docs) {
     const base = score(v)
     if (!base) continue
+    const matches = literal.filter((k) => v.has(k)).length
+    let anchored = false
     let best = 0,
       start = 0
-    for (const m of text.matchAll(/[^\n]{1,240}/g)) {
-      const heading = /^\s*\d+(?:\.\d+)+\s/.test(m[0])
+    // Layout extraction pads labels with hundreds of spaces. Keep adjacent
+    // callouts together and never let alignment consume the snippet budget.
+    const compact = text.replace(/[^\S\n]+/g, ' ').replace(/\n+/g, '\n')
+    for (const { start: offset, heading, line, nearby } of windowsFor(compact)) {
+      const linked =
+        codes.length > 0 && elements.some((e) => nearby.has(e)) && codes.every((k) => nearby.has(k))
+      if (linked) anchored = true
       const value =
-        score(vector(m[0])) * (heading ? 1.7 : 0.5) +
-        score(vector(text.slice(m.index, m.index + 190))) * (heading ? 1 : 0.5)
+        (score(line) * (heading ? 2.2 : 0.5) + score(nearby) * (heading ? 1 : 0.5)) * (linked ? 1.35 : 1)
       if (value > best) {
         best = value
-        start = m.index
+        start = offset
       }
     }
     const toc = (text.match(/\.{5,}/g)?.length ?? 0) >= 2
     hits.push({
       page,
-      score: Math.round((base + best) * (toc ? 15 : 100)) / 100,
-      snippet: text
+      matches,
+      score: Math.round((base + best) * (anchored ? 1.4 : 1) * (toc ? 15 : 100)) / 100,
+      snippet: compact
         .slice(Math.max(0, start - 60), start + 480)
         .replace(/\s+/g, ' ')
         .trim(),

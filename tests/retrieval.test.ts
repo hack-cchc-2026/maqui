@@ -34,3 +34,41 @@ test('El resumen distingue cotas de partidas y rechaza cifras ajenas a las lectu
   assert.ok(!matchingScalar('11mm', '11cm'))
   assert.ok(!unresolvedConflict('No se identificó diferencia documental. No requiere definición.', ''))
 })
+
+test('Refina la búsqueda tras responder y vuelve a autorizar antes de reutilizar resultados', async () => {
+  const { retrieval } = await import('../server/retrieval')
+  const { PDFDocument } = await import('pdf-lib')
+  const { split } = await import('../server/topics')
+  const pdf = await PDFDocument.create()
+  pdf.addPage().drawText('Ficha de ventana V1')
+  pdf.addPage().drawText('Ficha de ventana V2')
+  const bytes = await pdf.save()
+  const doc = {
+    id: '1',
+    title: 'Detalles',
+    type: 'Plano',
+    discipline: 'Arquitectura',
+    rev: 'A',
+    pages: 2,
+    current: true,
+    code: 'A1',
+  }
+  const previous = 'Ventana'
+  let reads = 0
+  const search = () =>
+    retrieval(
+      {
+        issue: { ...split(previous)[0], id: 'tema', authorId: 'u' },
+        docs: [doc],
+        issued: [],
+        read: async () => (++reads > 2 ? new Uint8Array() : bytes),
+      },
+      new Map([['key', doc]]),
+      new AbortController().signal,
+    )
+  assert.equal((await search().search(['key'], previous, 2)).length, 2)
+  const refine = () => search().search(['key'], 'Ventana V2', 2, { previous, reply: 'V2' })
+  assert.equal((await refine())[0].page, 2)
+  assert.deepEqual(await refine(), [])
+  assert.equal(reads, 3)
+})

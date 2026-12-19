@@ -9,13 +9,15 @@ const terms = [
   ['cierre', 'cierro', 'porton', 'pomel', 'reja'],
   ['colector', 'alcantarillado', 'aguas servidas', 'domiciliaria'],
   ['ventanas', 'ventana', 'vano'],
-  ['cercha', 'techumbre', 'arriostramiento', 'cubierta'],
+  ['cercha', 'techumbre', 'arriostramiento', 'cubierta', 'caballete', 'hojalateria'],
   ['agua potable', 'arranque', 'medidor'],
 ]
 const words = (text: string) =>
   fold(text)
     .split(/[^a-z0-9]+/)
-    .filter((t) => t.length >= 5)
+    .filter(
+      (t) => t.length >= 5 && !/^(planos?|detalles?|especificaciones|tecnicas|proyecto|documentos?)$/.test(t),
+    )
 const code = (s: string) => fold(s).replace(/[- ]0*(?=\d)/g, '')
 export function rankDocuments(query: string, rows: Pick<Doc, 'title' | 'code' | 'discipline' | 'type'>[]) {
   const q = fold(query)

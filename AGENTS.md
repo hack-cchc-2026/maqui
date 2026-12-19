@@ -48,6 +48,8 @@ npm run lint
 npm test
 ```
 
+`npm test` ejecuta una selección rápida de acceso, agente, contexto y verificación. Para revisar todas las áreas antes de publicar o desplegar, ejecuta `npm run test:full`. Las pruebas opcionales de OCR y MiniLM requieren las variables indicadas más abajo.
+
 Después de compilar, `npm run e2e:documents` verifica las carpetas, la comparación de revisiones, las miniaturas y la descarga. El comando `npm run e2e:template` prueba el editor de plantillas, los permisos y la vuelta al formato estándar con un PDF generado en una obra temporal. PGlite aplica las migraciones 004 y 005 al arrancar. En PostgreSQL compartido, aplica en orden la [migración de plantillas](migrations/004_templates.sql) y la [ampliación a 500 páginas](migrations/005_document_pages.sql) antes de actualizar la aplicación.
 
 Usa `npm run e2e:team` para comprobar el primer ingreso y los permisos con un proveedor de prueba local, y `npm run e2e:bulk` para probar la carga de uno o varios PDF y el OCR sin conexión. Después de compilar, `npm run e2e:empty` verifica el alta de la obra, la carga de un PDF y su persistencia tras reiniciar. Las pruebas `npm run e2e` y `npm run e2e:revision` activan ejemplos en bases temporales aisladas. Ninguna de las tres usa la obra local. Las variantes con Luna o Supabase requieren autorización para acceder a servicios externos. Si necesitas el perfil compartido, revisa la [configuración de Supabase](docs/cloud.md).

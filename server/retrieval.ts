@@ -1,8 +1,37 @@
+import { rankDocuments } from './catalog'
+import { createHash } from 'node:crypto'
 import { rerank } from './semantic'
 import type { Doc, Investigation } from '../lib/types'
 import { indexPdf, searchPages } from './document-index'
 import { readDocument } from './research'
 import { fold } from './topics'
+import { asksForTitle, drawingBody, relevance } from './drawing'
+export { matchingScalar, sameProperty } from './nominal'
+
+// Reuse only lexical hits from the same authorized PDF contents. A fresh read is
+// mandatory on every attempt. Neither opaque tool keys nor citations are cached.
+const recent = new Map<string, ReturnType<typeof searchPages>>()
+function lookup(
+  pages: Awaited<ReturnType<typeof indexPdf>>,
+  query: string,
+  limit: number,
+  fingerprint: string,
+) {
+  const key = createHash('sha256')
+    .update(JSON.stringify([query, limit, fingerprint]))
+    .digest('hex')
+  const cached = recent.get(key)
+  if (cached) return cached
+  const hits = searchPages(pages, query, limit)
+  if (recent.size >= 256) recent.delete(recent.keys().next().value!)
+  recent.set(key, hits)
+  return hits
+}
+
+export function decisive(hits: { score: number; matches: number }[]) {
+  const [first, ...others] = hits
+  return !!first && first.matches >= 2 && others.every((hit) => first.score >= hit.score * 1.2)
+}
 
 export function retrieval(input: Investigation, docs: Map<string, Doc>, signal: AbortSignal) {
   const cache = new Map<string, ReturnType<typeof indexPdf>>()
@@ -18,44 +47,78 @@ export function retrieval(input: Investigation, docs: Map<string, Doc>, signal: 
       )
     return cache.get(key)!
   }
-  async function search(keys: string[], query: string, limit: number) {
-    const output = []
+  async function search(
+    keys: string[],
+    query: string,
+    limit: number,
+    followUp?: { previous: string; reply: string },
+  ) {
+    // Score a whole collection with shared term frequencies. Otherwise a term
+    // repeated on every drawing has the same weight as a unique model code.
+    // Stable order allows a clarification to reuse the same corpus even when
+    // title ranking has reordered the shortlist. Never use random tool keys.
+    keys = [...new Set(keys)].sort((a, b) => docs.get(a)!.id.localeCompare(docs.get(b)!.id))
+    const leaves: { page: number; text: string }[] = []
+    const origins: { document: string; page: number; fit?: ReturnType<typeof relevance> }[] = []
+    const technical = !asksForTitle(query)
     for (let i = 0; i < keys.length && !signal.aborted; i += 3) {
-      const batch = await Promise.all(
-        keys.slice(i, i + 3).map(async (document) => {
-          const doc = docs.get(document)!
-          const pages = await indexed(document)
-          return searchPages(pages, query, limit).map((hit) => ({
-            ...hit,
-            document,
-            code: doc.code,
-            rev: doc.rev,
-          }))
-        }),
-      )
-      output.push(...batch.flat())
+      const batch = keys.slice(i, i + 3)
+      const documents = await Promise.all(batch.map(indexed))
+      for (const [j, pages] of documents.entries()) {
+        for (const { page, text } of pages) {
+          const document = batch[j]
+          const drawing = technical && /plano|lamina/.test(fold(docs.get(document)!.type))
+          const body = drawing ? drawingBody(text) : text
+          const fit = drawing ? relevance(query, body, body === text ? '' : text) : undefined
+          origins.push({ document, page, fit })
+          leaves.push({ page: origins.length, text: body })
+        }
+      }
     }
-    return (
-      await rerank(
-        output.sort((a, b) => b.score - a.score),
-        query,
-        signal,
-      )
-    ).slice(0, limit)
+    if (!leaves.length || signal.aborted) return []
+    const digest = createHash('sha256')
+    for (const leaf of leaves) digest.update(leaf.text.length + ':').update(leaf.text)
+    const fingerprint = digest.digest('hex')
+    const depth = Math.max(16, limit * 2)
+    let hits = lookup(leaves, followUp?.previous ?? query, depth, fingerprint)
+    if (followUp) {
+      const byPage = new Map(hits.map((h) => [h.page, h]))
+      for (const extra of lookup(leaves, followUp.reply, depth, fingerprint)) {
+        const base = byPage.get(extra.page)
+        const combined = base && base.score > extra.score ? base : extra
+        byPage.set(extra.page, {
+          ...combined,
+          score: extra.score * 1.2 + (base?.score ?? 0),
+          matches: Math.max(extra.matches, base?.matches ?? 0),
+        })
+      }
+      hits = [...byPage.values()]
+    }
+    const titles = rankDocuments(
+      query,
+      keys.map((k) => docs.get(k)!),
+    )
+    const weights = new Map(titles.map(({ i, score }) => [keys[i], 1 + Math.min(0.8, score * 0.29)]))
+    const output = hits
+      .map((hit) => {
+        const source = origins[hit.page - 1]
+        const doc = docs.get(source.document)!
+        const weight =
+          weights.get(source.document)! *
+          (source.fit === 'match'
+            ? 1.35
+            : source.fit === 'stamp'
+              ? 0.12
+              : source.fit === 'foreign'
+                ? 0.55
+                : 1)
+        return { ...hit, ...source, code: doc.code, rev: doc.rev, score: hit.score * weight }
+      })
+      .sort((a, b) => b.score - a.score)
+    const ranked = followUp || decisive(output) ? output : await rerank(output, query, signal)
+    return ranked.slice(0, limit)
   }
   return { indexed, search }
-}
-
-export function sameProperty(left: string, right: string) {
-  // Only normalize notation, never infer a missing unit or a material equivalence.
-  const normalize = (v: string) =>
-    fold(v)
-      .replace(/(\d),(?=\d)/g, '$1.')
-      .replace(/\b(g)\s*-\s*(?=\d)/g, '$1')
-      .replace(/[×✕]/g, 'x')
-      .replace(/\s+/g, '')
-      .replace(/(\d)\.0+(?=x|mm|cm|m|$)/g, '$1')
-  return normalize(left) === normalize(right)
 }
 
 export function requiresContrast(text: string) {
@@ -88,17 +151,10 @@ export function unsupportedDimensions(summary: string, evidence: string[], obser
       fold(input)
         .replace(/\b\d+(?:\.\d+){2,}\b/g, ' ')
         .replace(/(?:partida|seccion|numeral|§)\s*\d+\.\d+/g, ' ')
-        .matchAll(/(?<![\d.])\d{1,5}[.,]\d{1,3}(?![\d.])/g),
+        .matchAll(/(?<![\d.,])\d{1,5}(?:[.,]\d{1,3}(?!\d|\.\d)|(?=\s*(?:mm|cm|m|metros?)\b))/g),
       (m) => Number(m[0].replace(',', '.')),
     )
   }
   const seen = new Set([...evidence, observation].flatMap(values))
-  return [...new Set(values(summary).filter((v) => !seen.has(v) && !Number.isInteger(v)))]
-}
-
-export function matchingScalar(left: string, right: string) {
-  const scalar = (s: string) => Array.from(fold(s).matchAll(/\d+(?:[.,]\d+)?\s*(?:mm|cm|m)\b/g), (x) => x[0])
-  const a = scalar(left),
-    b = scalar(right)
-  return a.length === 1 && b.length === 1 && sameProperty(a[0], b[0])
+  return [...new Set(values(summary).filter((v) => !seen.has(v)))]
 }

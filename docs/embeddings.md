@@ -1,6 +1,6 @@
 # Reordenamiento semántico local
 
-El servidor toma hasta 16 candidatos de la búsqueda léxica de la obra y ordena por una combinación de relevancia léxica normalizada (78 %) y similitud coseno (22 %). El segundo componente usa [MiniLM multilingüe cuantizado en ONNX](https://huggingface.co/Xenova/paraphrase-multilingual-MiniLM-L12-v2) con media enmascarada y normalización L2. Conserva los códigos y páginas del buscador. Un sinónimo sin ningún candidato inicial todavía puede quedar fuera. Las sugerencias requieren comprobación visual.
+Si el primer resultado tiene al menos dos coincidencias literales y su puntuación supera o iguala 1,2 veces la de cualquier competidor, se mantiene el orden léxico. Una aclaración también conserva el orden refinado sin repetir la inferencia semántica. En los demás casos, el servidor toma hasta 16 candidatos de la búsqueda léxica de la obra y ordena por una combinación de relevancia léxica normalizada (78 %) y similitud coseno (22 %). El segundo componente usa [MiniLM multilingüe cuantizado en ONNX](https://huggingface.co/Xenova/paraphrase-multilingual-MiniLM-L12-v2) con media enmascarada y normalización L2. Conserva los códigos y páginas del buscador. Un sinónimo sin ningún candidato inicial todavía puede quedar fuera. Las sugerencias requieren comprobación visual.
 
 ## Instalación opcional
 

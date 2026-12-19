@@ -71,6 +71,8 @@ const region = { docId: id, page: z.number().int().min(1).max(MAX_DOCUMENT_PAGES
 const source = z.strictObject({
   ...region,
   rect: rect.optional(),
+  attached: z.literal(true).optional(),
+  marks: z.array(rect).min(1).max(6).optional(),
   code: id,
   rev: id,
   kind: z.literal('used'),

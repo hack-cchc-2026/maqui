@@ -223,6 +223,33 @@ function partition(segment: string): string[] {
   return [segment]
 }
 
+// A follow-up or operational consequence belongs to the previous observation.
+function continuation(prev: string, part: string) {
+  const t = fold(part)
+  if (
+    conflicts(place(prev), place(part)) ||
+    /[?¿]|\b(?:ademas|tambien|otra|otro|falla|falta|presenta|hay|fisur\w*|grieta|fuga|roto|suelto|desaline\w*|no coincide|difiere|quedo mal)\b/.test(
+      t,
+    )
+  )
+    return false
+  if (openingCode(prev) && openingCode(part) && openingCode(prev) !== openingCode(part)) return false
+  if (
+    /^(?:es (?:el|la|un|una)|son (?:los|las)|se trata de[l]?|corresponde[n]? a[l]?|me refiero a[l]?|afecta a[l]?|aplica a[l]?)\b/.test(
+      t,
+    )
+  )
+    return true
+  const consequence =
+    /\b(?:pedido|compra|orden|despacho|recepcion|entrega|trazado|fabricacion|trabajos?|montaje|instalacion|vaciado|faena|produccion)\b/
+  return (
+    consequence.test(t) &&
+    /^(?:(?:tengo|tenemos|deje|dejamos|esta|quedo|sigue|el|la)\b.*\b(?:detenid[oa]|pendiente|parad[oa]|suspendid[oa]|en pausa|en espera)|(?:pare|paramos|detuve|detuvimos|no puedo|no podemos|no libere|no cerre)\b)/.test(
+      t,
+    )
+  )
+}
+
 export function split(text: string): Topic[] {
   const input = text.trim().normalize('NFC')
   if (!input) return []
@@ -238,11 +265,20 @@ export function split(text: string): Topic[] {
   for (const segment of segments) {
     const parts = partition(segment)
     for (const part of parts) {
-      if (!kind(part) && location(place(part)) && !pieces.length && !/\?|problema|falla|fisura/i.test(part)) {
+      if (
+        !kind(part) &&
+        location(place(part)) &&
+        !pieces.length &&
+        !/\?|problema|falla|fisura|difier|diferenc|discrep|no coincide|no calza|no cuadra/i.test(part)
+      ) {
         header.push(part)
         continue
       }
       const prev = pieces.at(-1)
+      if (prev && continuation(prev, part)) {
+        pieces[pieces.length - 1] += ' ' + part
+        continue
+      }
       if (prev && concreteContext(prev) && !conflicts(place(prev), place(part))) {
         const clarification = fold(part)
         const identifiesElement =

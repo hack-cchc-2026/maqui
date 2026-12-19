@@ -4,6 +4,7 @@ import OpenAI from 'openai'
 import {
   missingAlternatives,
   accepted,
+  attachDetails,
   hold,
   omittedScope,
   publicText,
@@ -25,6 +26,8 @@ const verdict: Verdict = {
   resolution: 'documented',
   requestRequired: false,
   coversScope: true,
+  faithful: true,
+  candidates: [],
   soundCalculation: true,
   readings: [{ source: 1, supported: true }],
   reason: '',
@@ -35,6 +38,8 @@ test('Una segunda lectura incompleta, contradictoria o con alcance reducido no c
     { evidence: 'ambiguous' as const },
     { evidence: 'conflict' as const },
     { coversScope: false },
+    { faithful: false },
+    { candidates: ['A', 'B'] },
     { soundCalculation: false },
     { readings: [] },
     { readings: [{ source: 2, supported: true }] },
@@ -136,4 +141,27 @@ test('La consulta de dos grados conserva ambas alternativas sin alterar la evide
   assert.ok(missingAlternatives('Pedido de hormigón', '¿Qué grado corresponde?', sources))
   assert.ok(!missingAlternatives('Pedido de hormigón', '¿Corresponde G-25 o G30?', sources))
   assert.ok(!missingAlternatives('Pedido de hormigón', '¿Qué grado corresponde?', sources.slice(0, 1)))
+})
+
+test('Solo se adjunta un recorte visto y confirmado para la fuente utilizada', () => {
+  const f: Finding = { ...sample, sources: [{ ...sample.sources[0], kind: 'consulted' }, sample.sources[0]] }
+  const original = {
+    images: ['hoja', 'ampliación'],
+    native: '',
+    ocr: '',
+    detail: [0.2, 0.3, 0.1, 0.4] as [number, number, number, number],
+  }
+  const confirm = { ...verdict, visibleDetails: [1] }
+  assert.deepEqual(attachDetails(f, [original], confirm), [
+    f.sources[0],
+    { ...f.sources[1], rect: original.detail, attached: true },
+  ])
+  for (const v of [
+    verdict,
+    { ...confirm, visibleDetails: [2] },
+    { ...confirm, faithful: false },
+    { ...confirm, soundCalculation: false },
+  ])
+    assert.deepEqual(attachDetails(f, [original], v), f.sources)
+  assert.deepEqual(attachDetails(f, [{ ...original, detail: undefined }], confirm), f.sources)
 })

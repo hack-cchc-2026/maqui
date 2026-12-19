@@ -1,3 +1,4 @@
+import { rememberAnswer } from './context'
 import { MAX_DOCUMENT_PAGES } from '../lib/document-limits'
 import { canUploadDocuments } from '../lib/types'
 import { isDeepStrictEqual } from 'node:util'
@@ -61,6 +62,21 @@ async function separate(ctx: Scope, text: string, requestId: string) {
 }
 
 /** La inferencia no retiene una conexión SQL ni bloquea al autor mientras edita. */
+// Each investigation has already rechecked membership and the current catalog.
+// Share only concurrent reads for that exact local principal and revision.
+// Never retain file promises after completion or reuse remote storage sessions.
+const reading = new Map<string, Promise<Uint8Array>>()
+async function researchFile(session: Session, id: string) {
+  const load = () => scoped(session, false, (ctx) => readFileBytes(ctx, id))
+  if (session.storage || !session.siteId) return load()
+  const key = JSON.stringify([session.siteId, session.userId, id])
+  const pending = reading.get(key)
+  if (pending) return pending
+  const job = load().finally(() => reading.delete(key))
+  reading.set(key, job)
+  return job
+}
+
 async function research(
   session: Session,
   id: string,
@@ -88,7 +104,7 @@ async function research(
     ...input,
     read: async (docId) => {
       allowed(input.docs.some((d) => d.id === docId))
-      return scoped(session, false, (ctx) => readFileBytes(ctx, docId))
+      return researchFile(session, docId)
     },
   })
   await scoped(session, true, async (ctx) => {
@@ -287,7 +303,12 @@ export async function execute(
             [
               site.id,
               input.id,
-              JSON.stringify({ ...topics[0], template: issue.template, context: input.text }),
+              JSON.stringify({
+                ...topics[0],
+                template: issue.template,
+                context: input.text,
+                clarification: rememberAnswer(issue, input.text),
+              }),
             ],
           )
         }
