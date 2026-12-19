@@ -52,8 +52,16 @@ test('El par inicial usa páginas físicas y el segundo lector recibe los origin
       const body = JSON.parse(String(init?.body))
       const parts = body.input[0].content
       assert.equal(body.store, false)
+      assert.equal(body.reasoning.effort, 'high')
       const call = (name: string, args: object) =>
         Response.json({
+          usage: {
+            input_tokens: 100,
+            output_tokens: 20,
+            total_tokens: 120,
+            input_tokens_details: { cached_tokens: 30 },
+            output_tokens_details: { reasoning_tokens: 7 },
+          },
           id: 'resp_' + step,
           object: 'response',
           status: 'completed',
@@ -126,6 +134,12 @@ test('El par inicial usa páginas físicas y el segundo lector recibe los origin
         reason: 'Comprobar material',
       }
       return Response.json({
+        usage: {
+          input_tokens: 200,
+          output_tokens: 30,
+          input_tokens_details: { cached_tokens: 0 },
+          output_tokens_details: { reasoning_tokens: 16 },
+        },
         object: 'response',
         status: 'completed',
         output: [
@@ -151,6 +165,16 @@ test('El par inicial usa páginas físicas y el segundo lector recibe los origin
       transport,
     )
     assert.equal(step, 3)
+    assert.equal(result.usage?.complete, true)
+    assert.deepEqual(
+      result.usage.calls.map((c) => c.stage),
+      ['research', 'research', 'verification'],
+    )
+    assert.equal(result.usage.input, 400)
+    assert.equal(result.usage.output, 70)
+    assert.equal(result.usage.cached, 60)
+    assert.equal(result.usage.reasoning, 30)
+    assert.equal(result.usage.total, 470)
     assert.equal(result.outcome, agree ? 'new' : 'review')
     assert.equal(Boolean(result.verified), agree)
     assert.equal(result.sources.filter((s) => s.kind === 'used').length, agree ? 2 : 0)

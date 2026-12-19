@@ -17,7 +17,9 @@ async function synthetic() {
 
 // The real SDK sends tool payloads to this in-process double. No transport
 // can leave this process. Inspect image parts, never the Authorization header.
-test('SDK Responses con doble local · claves opacas, página visual y rechazo de cita inventada', async () => {
+test('SDK Responses con doble local · claves opacas, página visual y rechazo de cita inventada', async (t) => {
+  const log: string[] = []
+  t.mock.method(console, 'warn', (...args: unknown[]) => log.push(String(args[1])))
   process.env.OPENAI_API_KEY = 'test'
   process.env.OPENAI_MODEL = 'gpt-6-luna'
   const data = await synthetic()
@@ -33,6 +35,7 @@ test('SDK Responses con doble local · claves opacas, página visual y rechazo d
     assert.match(body.instructions, /Consulta formal/)
     assert.doesNotMatch(JSON.stringify(body), /MARCA_PRIVADA/)
     assert.equal(body.store, false)
+    assert.equal(body.reasoning.effort, 'high')
     assert.equal(body.model, 'gpt-6-luna')
     const prev = body.input.at(-1).output
     let name = 'abrir_pagina'
@@ -80,6 +83,7 @@ test('SDK Responses con doble local · claves opacas, página visual y rechazo d
     step++
     calls.push(name)
     return Response.json({
+      usage: { input_tokens: 125, output_tokens: 25, total_tokens: 150 },
       id: 'resp_' + step,
       object: 'response',
       status: 'completed',
@@ -120,6 +124,17 @@ test('SDK Responses con doble local · claves opacas, página visual y rechazo d
   assert.equal(finding.sources[0].rev, '04')
   assert.equal(image, true)
   assert.equal(corrected, true)
+  const rejected = log.map((line) => JSON.parse(line)).filter((row) => row.event === 'validation')
+  assert.equal(rejected.length, 1)
+  assert.equal(rejected[0].kind, 'citation')
+  assert.equal(rejected[0].rejection, 1)
+  assert.match(rejected[0].ref, /^LUNA-[0-9A-F]{10}$/)
+  assert.doesNotMatch(log.join(' '), /inventada|A-103|V-01|MARCA_PRIVADA/)
+  assert.ok(!log.join(' ').includes(pageKey))
+  assert.equal(finding.usage?.total, 450)
+  assert.equal(finding.usage?.complete, true)
+  assert.equal(finding.usage?.cached, null)
+  assert.equal(finding.usage?.calls.length, 3)
   assert.deepEqual(calls, ['abrir_pagina', 'preparar_borrador', 'preparar_borrador'])
   assert.ok(finding.timing?.stages.some((s) => s.name === 'Luna · propuesta' && s.count === 2))
 })
@@ -217,6 +232,9 @@ test('Un pedido sin elemento pide el dato antes de enviar documentos o hacer inf
   assert.equal(calls, 0)
   assert.equal(f.sources.length, 0)
   assert.ok(f.timing)
+  assert.equal(f.usage?.total, 0)
+  assert.equal(f.usage?.complete, true)
+  assert.deepEqual(f.usage?.calls, [])
 })
 
 test('Dos solicitudes de la misma vista en el mismo turno comparten lectura y clave', async () => {

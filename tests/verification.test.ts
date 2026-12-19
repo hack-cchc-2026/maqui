@@ -11,6 +11,8 @@ import {
   verify,
   type Verdict,
 } from '../server/verification'
+import { heightValue, alignHeight, checkVertical, confirmedHeight, cropContext } from '../server/vertical'
+import { matchingScalar } from '../server/nominal'
 import { rankDocuments, relatedCopies } from '../server/catalog'
 import type { Finding } from '../lib/types'
 const sample: Finding = {
@@ -59,6 +61,7 @@ test('El verificador recibe la evidencia original, sin clave privada de archivo 
     fetch: async (_url, init) => {
       const body = JSON.parse(String(init?.body))
       assert.equal(body.store, false)
+      assert.equal(body.reasoning.effort, 'high')
       assert.equal(body.tools, undefined)
       assert.equal(body.text.format.type, 'json_schema')
       assert.match(JSON.stringify(body.input), /Lectura independiente/)
@@ -164,4 +167,39 @@ test('Solo se adjunta un recorte visto y confirmado para la fuente utilizada', (
   ])
     assert.deepEqual(attachDetails(f, [original], v), f.sources)
   assert.deepEqual(attachDetails(f, [{ ...original, detail: undefined }], confirm), f.sources)
+
+  // Una ampliación puede excluir el nivel o el elemento aun cuando muestre
+  // la misma cifra. Solo la segunda lectura puede autorizar el recorte final.
+  const query = 'Altura de la reja'
+  const level = { text: 'N.T.N.', x: 0.26, y: 0.64 }
+  assert.equal(heightValue('2,50 metros'), '2,50 m')
+  assert.equal(heightValue('200 (cm)'), '200 cm')
+  for (const raw of [null, '2.00', '0 m', '-2 m', 'mínimo 2 m', '2 m o 2,50 m', '2 m²']) {
+    assert.equal(heightValue(raw), undefined)
+  }
+  const dimension = { text: '2.00', vertical: true, x: 0.27, y: 0.55 }
+  const material = { text: 'Malla galvanizada', x: 0.235, y: 0.56 }
+  const section = { ...original, drawing: true, labels: [level, dimension, material] }
+  assert.equal(cropContext(query, section, [dimension])?.partial, true)
+  assert.equal(cropContext(query, section, [level])?.partial, false)
+  assert.equal(cropContext(query, section, [{ ...dimension, x: 0.81 }]), undefined)
+  assert.equal(cropContext(query, section, section.labels), undefined)
+  const axis = { vista: 'corte', eje: 'vertical', desde: 'terreno', hasta: 'borde_superior', rotulo: '2,00' }
+  const height = { ...f.sources[1], note: 'Corte desde el terreno natural al borde superior.' }
+  for (const value of ['2,00 metros', '2 (m)', '200 cm', '2000 milímetros', '2.00']) {
+    const source = { ...height, value }
+    assert.equal(alignHeight(source, '2 m', section), undefined)
+    assert.equal(checkVertical(query, [source], [section], ''), undefined, value)
+    assert.ok(confirmedHeight(axis, source, section), value)
+    assert.equal(confirmedHeight({ ...axis, vista: 'planta' }, source, section), false)
+    assert.equal(confirmedHeight({ ...axis, desde: 'fundacion' }, source, section), false)
+    assert.equal(confirmedHeight({ ...axis, rotulo: '2.00 cm' }, source, section), false)
+  }
+  assert.ok(matchingScalar('2.00 (m)', '200 centímetros'))
+  assert.ok(!matchingScalar('2 m mínimo', '200 cm'))
+  assert.ok(!matchingScalar('2.000 m', '200 cm'))
+  assert.ok(checkVertical(query, [{ ...height, value: '2.00' }], [section], ''))
+  assert.ok(checkVertical(query, [{ ...height, value: '2.50 m' }], [section], '')?.includes('2.00'))
+  assert.ok(alignHeight({ ...height, value: '2.50 m' }, '2 m', section))
+  assert.ok(alignHeight({ ...height, value: '2 cm' }, '2 m', section))
 })

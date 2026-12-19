@@ -1,3 +1,4 @@
+import { displayRevision } from '../lib/revision'
 import type { Doc, Investigation } from '../lib/types'
 import { fold } from './topics'
 
@@ -37,7 +38,7 @@ export async function readDocument(input: Investigation, doc: Doc) {
   const bytes = await input.read(doc.id).catch(() => null)
   if (!bytes || bytes.length < 5)
     throw new AnalysisError(
-      `No se pudo recuperar el archivo de ${doc.code}, rev. ${doc.rev}. Verifica el acceso y reintenta.`,
+      `No se pudo recuperar el archivo de ${doc.code}, rev. ${displayRevision(doc.rev)}. Verifica el acceso y reintenta.`,
     )
   if (bytes.length > 16 * 1024 * 1024)
     throw new AnalysisError('El PDF supera el límite de 16 MB. Adjunta una copia de menor tamaño.')

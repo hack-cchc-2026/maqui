@@ -49,7 +49,9 @@ test('La consecuencia se conserva como relato sin duplicarla ni suponer detencio
   const summary = 'El cuadro difiere de la especificación.'
   const text = 'No coinciden las medidas. Dejé la fabricación en pausa.'
   const value = retainImpact(text, summary)
-  assert.match(value, /«Dejé la fabricación en pausa»/)
+  assert.match(value, /Se informó que la fabricación quedó en pausa/)
+  assert.doesNotMatch(value, /Dejé|«/)
+  assert.match(retainImpact('Tengo detenido el pedido.', summary), /el pedido quedó detenido/)
   assert.equal(retainImpact(text, value), value)
   for (const s of [
     'El pedido podría quedar detenido.',
@@ -58,4 +60,13 @@ test('La consecuencia se conserva como relato sin duplicarla ni suponer detencio
     'Las láminas difieren.',
   ])
     assert.equal(retainImpact(s, summary), summary)
+})
+
+test('Compara altura escrita en metros abreviados sin confundir una cota con una exigencia mínima', () => {
+  const heights = (a: string, b: string) => compareNominal([row('Altura', a, b)], 'Altura del cerramiento')
+  assert.equal(heights('1.80 m', '1,95mts').conflict, true)
+  assert.equal(heights('1.80 m', '180 cm').allMatch, true)
+  assert.equal(heights('1,80 mt.', '1800 mm').allMatch, true)
+  assert.equal(heights('1.80 m', 'mínimo 1,80 mts').allMatch, false)
+  assert.equal(heights('1.80 m', '1,80 mts por módulo').allMatch, false)
 })

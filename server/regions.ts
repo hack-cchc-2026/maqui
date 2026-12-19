@@ -1,6 +1,7 @@
 import { createHash } from 'node:crypto'
 import { execFile } from 'node:child_process'
 import { asksForTitle, titleBlock, relevance } from './drawing'
+import { sectionFocus } from './vertical'
 import { fold } from './topics'
 import type { Rect } from '../lib/types'
 
@@ -298,8 +299,11 @@ export function spatialIndex(rows: Label[], codes: string[], query: string) {
     regions.push(describe(rect, rows, row))
   }
   const hints = verticalHints(rows, codes)
+  const section = titleQuery ? undefined : sectionFocus(rows, query, stamp?.x)
+  if (section) regions.unshift(describe(section, rows))
   return {
-    focus: fit === 'stamp' ? undefined : (elevationFocus(rows, anchors, hints) ?? regions[0]?.rect),
+    focus:
+      fit === 'stamp' ? undefined : (section ?? elevationFocus(rows, anchors, hints) ?? regions[0]?.rect),
     fit,
     // Kept on the server only. A crop never inherits unrelated page text.
     detailRows: (rect: Rect) => rows.filter((r) => contains(rect, r)),

@@ -1,3 +1,4 @@
+import { displayRevision } from '../lib/revision'
 import { rankDocuments } from './catalog'
 import { createHash } from 'node:crypto'
 import { rerank } from './semantic'
@@ -112,7 +113,7 @@ export function retrieval(input: Investigation, docs: Map<string, Doc>, signal: 
               : source.fit === 'foreign'
                 ? 0.55
                 : 1)
-        return { ...hit, ...source, code: doc.code, rev: doc.rev, score: hit.score * weight }
+        return { ...hit, ...source, code: doc.code, rev: displayRevision(doc.rev), score: hit.score * weight }
       })
       .sort((a, b) => b.score - a.score)
     const ranked = followUp || decisive(output) ? output : await rerank(output, query, signal)

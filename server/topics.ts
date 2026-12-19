@@ -86,7 +86,7 @@ export function openingCode(text: string) {
 }
 
 const concreteElement =
-  /\b(?:sobre\s*cimiento|cimiento|fundacion(?:es)?|zapata|radier|losa|viga|muro|pilar|columna|dado|poste|cadena|pilote|emplantillado|pavimento|vereda|rampa|escalera|graderia|solera|machon|dintel|platea|encepado|sobrelosa|pedestal|estribo|meson|banco|cuneta|canaleta|camara|estanque|piscina|calzada|piso industrial|base de anclaje)s?\b/
+  /\b(?:sobre\s*cimiento|cimiento|fundacion(?:es)?|zapata|radier|losa|viga|muro|pilar|columna|dado|poste|cadena|pilote|emplantillado|pavimento|vereda|ciclovia|rampa|escalera|graderia|solera|machon|dintel|platea|encepado|sobrelosa|pedestal|estribo|meson|banco|cuneta|canaleta|camara|estanque|piscina|calzada|piso industrial|base de anclaje)s?\b/
 
 // Pregunta de alcance previa a la comparación. Una referencia concreta puede
 // identificar el elemento sin que el relato mencione su nombre.
@@ -119,7 +119,7 @@ function topic(text: string): Topic {
   if (!k && /\b(?:hormigon\w*|concreto)\b/.test(t)) {
     const names = Array.from(
       text.matchAll(
-        /\b(?:sobre\s*cimiento|cimiento(?:s? corridos?)?|fundaci[oó]n(?:es)?|zapata|radier|losa|viga|muro|pilar|pavimento|emplantillado)s?\b/gi,
+        /\b(?:sobre\s*cimiento|cimiento(?:s? corridos?)?|fundaci[oó]n(?:es)?|zapata|radier|losa|viga|muro|pilar|pavimento|vereda|ciclov[ií]a|emplantillado)s?\b/gi,
       ),
       (m) => m[0].toLowerCase(),
     )
@@ -257,7 +257,9 @@ export function split(text: string): Topic[] {
     .replace(/^([^:!?\n]{2,120}):\s+/, (prefix, head: string) =>
       !kind(head) && location(place(head)) ? head + '\n' : prefix,
     )
-    .split(/(?<!(?:depto|dpto|dpt|dto|rev|pág|art|ej|nro)\.)(?<=[.!?])\s+|[;\n]+/iu)
+    .split(
+      /(?<!(?:depto|dpto|dpt|dto|rev|pág|págs|art|ej|nro|ref|fig|mts?|n\.[tpf]\.[ntf]|ee\.tt|e\.e\.t\.t)\.)(?<=[.!?])\s+|[;\n]+/iu,
+    )
     .map((s) => s.trim())
     .filter(Boolean)
   const pieces: string[] = []

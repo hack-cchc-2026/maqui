@@ -32,13 +32,19 @@ export function sameProperty(left: string, right: string) {
   return !!left.trim() && normalize(left) === normalize(right)
 }
 
+// Normalización léxica sin elegir unidades ni perder calificadores.
+export function metricText(raw: string) {
+  return fold(raw)
+    .replace(/(?<=\d)\s*\(\s*(mm|cm|m|mts?|(?:mili|centi)?metros?)\s*\)/g, ' $1')
+    .replace(/(?<=\d)\s*milimetros?\b/g, ' mm')
+    .replace(/(?<=\d)\s*centimetros?\b/g, ' cm')
+    .replace(/(?<=\d)\s*(?:metros?|mts?)\b\.?/g, ' m')
+}
+
 // Only compare isolated lengths. Qualifiers, grades, extra numbers and material
 // specifications must not disappear when converting the unit.
 function length(raw: string) {
-  const text = fold(raw.trim())
-    .replace(/\bmilimetros?\b/g, 'mm')
-    .replace(/\bcentimetros?\b/g, 'cm')
-    .replace(/\bmetros?\b/g, 'm')
+  const text = metricText(raw.trim())
   const match = text.match(/\d+(?:[.,]\d+)?\s*(?:mm|cm|m|micras?|pulgadas?|pulg|in)\b/g)
   if (match?.length !== 1) return
   const rest = text

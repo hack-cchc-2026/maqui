@@ -61,8 +61,10 @@ test('Una ambigüedad documental detiene la investigación antes de producir un 
       calls++
       const body = JSON.parse(String(opts?.body))
       assert.equal(body.store, false)
+      assert.equal(body.reasoning.effort, 'high')
       assert.match(body.input, /Canal norte/)
       return Response.json({
+        usage: { input_tokens: 20, output_tokens: 10, total_tokens: 30 },
         object: 'response',
         status: 'completed',
         output: [
@@ -83,6 +85,11 @@ test('Una ambigüedad documental detiene la investigación antes de producir un 
   assert.equal(calls, 1)
   assert.equal(f.outcome, 'missing')
   assert.match(f.pending, /Canal norte.*canal sur/)
+  assert.deepEqual(
+    f.usage?.calls.map((c) => c.stage),
+    ['context'],
+  )
+  assert.equal(f.usage?.total, 30)
   assert.equal(f.question, '')
   assert.equal(f.sources.length, 0)
 })

@@ -2,33 +2,24 @@ import { fold } from './topics'
 import { matchingScalar, type compareNominal } from './nominal'
 
 type Contrast = ReturnType<typeof compareNominal>
-const status =
-  /\b(?:detenid[oa]s?|paralizad[oa]s?|suspendid[oa]s?|en pausa|en espera|en suspenso|pendiente[s]? (?:de|por)|detuve|detuvo|paralice|paralizo|suspendi|suspendio|no (?:puedo|podemos|se puede) (?:liberar|iniciar|continuar))\b/
-const activities =
-  /\b(?:pedidos?|fabricacion|montaje|instalacion|partida|avance|compra|despacho|vaciado|hormigonado|corte|ejecucion|produccion|faena|trabajos?)\b/g
-
-// Keep the actual statement (including actor, tense and negation). Avoid
-// guessing the extent of a stoppage from a generic discrepancy.
+// Only recover a clearly stated impact with the same activity and status.
+// Never copy the professional's sentence, extend a stoppage or infer its cause.
 export function retainImpact(text: string, summary: string) {
   const current = fold(summary)
-  const extra: string[] = []
+  const extra = new Set<string>()
   for (const sentence of text.split(/(?<=[.!])\s+|\n+/)) {
-    const line = sentence.trim()
-    if (!line || line.length > 220 || /[¿?]/.test(line)) continue
-    const s = fold(line)
-    if (
-      !status.test(s) ||
-      /\b(?:podria|quedaria|estaria|si|riesgo de|evitar|no (?:esta|quedo|hemos|se ha))\b/.test(s)
-    )
-      continue
-    const nouns = s.match(activities)
-    if (!nouns || (status.test(current) && nouns.some((n) => current.includes(n)))) continue
-    if (!current.includes(s) && !extra.includes(line)) extra.push(line)
-    if (extra.length === 2) break
+    const s = fold(sentence.trim()).replace(/[.!]+$/, '')
+    const match =
+      /^(?:(?:tengo|tenemos|deje|dejamos|se dejo) )?(?:(detenid[oa]|paralizad[oa]|suspendid[oa]|en pausa|en espera) )?(el|la) (pedido|fabricacion|montaje|instalacion|partida|compra|despacho|vaciado|hormigonado|corte|ejecucion|produccion|faena)(?: (?:(?:esta|quedo|sigue) )?(detenid[oa]|paralizad[oa]|suspendid[oa]|en pausa|en espera))?$/.exec(
+        s,
+      )
+    if (!match || Boolean(match[1]) === Boolean(match[4])) continue
+    const [, before, article, activity, after] = match
+    if (current.includes(activity) || extra.size >= 2) continue
+    const name = activity.replace(/cion$/, 'ción')
+    extra.add('Se informó que ' + article + ' ' + name + ' quedó ' + (before || after) + '.')
   }
-  return extra.length
-    ? summary + '\nSegún el relato de terreno, «' + extra.join(' ').replace(/\.$/, '') + '».'
-    : summary
+  return [summary, ...extra].filter(Boolean).join('\n')
 }
 
 // A common thickness can stay in the evidence table. Only remove an

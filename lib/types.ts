@@ -34,11 +34,34 @@ export type Source = {
   criterion?: string
 }
 export type Topic = { text: string; element: string; location: string; disciplines: string; subject: string }
+export type LunaCall = {
+  durationMs?: number
+  stage: 'context' | 'research' | 'verification'
+  status?: number
+  input?: number
+  output?: number
+  total?: number
+  cached?: number
+  reasoning?: number
+}
+export type LunaUsage = {
+  effort: 'high'
+  calls: LunaCall[]
+  complete: boolean
+  input: number
+  output: number
+  total: number
+  cached: number | null
+  reasoning: number | null
+}
 export type Finding = {
+  usage?: LunaUsage
   timing?: { totalMs: number; stages: { name: string; count: number; durationMs: number }[] }
   attemptId?: string
   subject?: string
   verified?: boolean
+  planDisciplines?: string
+  heightChecked?: true
   outcome: 'clear' | 'missing' | 'similar' | 'new' | 'review'
   summary: string
   question: string
@@ -117,4 +140,17 @@ export type Investigation = {
 
 export function canUploadDocuments(member: Member) {
   return member.role === 'admin' || (member.canUpload ?? member.role === 'office')
+}
+
+/** Las solicitudes de Administración se preparan en Oficina antes de la firma final. */
+export function officePrepares(r: Rdi) {
+  return r.author.role === 'admin' && r.state === 'office'
+}
+
+export function needsReferral(r: Rdi) {
+  return r.author.role === 'admin' && (r.state === 'draft' || r.state === 'returned')
+}
+
+export function canReviewInOffice(members: Member[], author: Member) {
+  return members.some((m) => m.role === 'office' && m.id !== author.id)
 }

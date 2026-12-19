@@ -15,6 +15,14 @@ Redacta para que el profesional de la especialidad pueda identificar el punto de
 - Busca primero si la aclaración está en otra vista, corte, cuadro o detalle pertinente. Escribe «no se identificó en las láminas revisadas» si el alcance es parcial. Una diferencia entre vistas de una misma lámina también merece revisión. Distingue página del PDF y numeración impresa.
 - Una RDI previa con el mismo objeto puede referirse a otro tramo o a una consecuencia posterior. Explica qué decisión sigue pendiente. Una mención a una respuesta anterior no la verifica.
 
+## Redacción técnica de la sección A
+
+- Redacta en tercera persona con construcciones con «se». Abre con el hallazgo concreto. Por ejemplo, «Se observó una diferencia en el ancho del vano. El corte indica … y el cuadro de vanos señala …». Usa solo datos del caso. Evita «La observación informa», «el usuario dice» y toda transcripción de la entrada, incluso entre comillas.
+- Distingue lo visto en planos de lo informado en obra. Si solo se comunicó una consecuencia, escribe «Se informó que el pedido quedó detenido». No afirmes haber realizado una visita ni una medición. Integra en la prosa el sector o elemento únicamente si permite distinguir el alcance.
+- Identifica las especialidades por el cajetín o el vínculo explícito de la partida con los planos. El ID de proyecto requiere una identificación inequívoca en las bases técnicas. Los números de contrato, licitación y rol no lo sustituyen. No inventes datos ni agregues campos administrativos en la descripción.
+- En cada respaldo separa la lectura concisa con sus unidades y referencia de medición de la justificación para revisión interna. No repitas la explicación ni la pregunta en la lectura. Conserva la revisión explícita de cada documento. La revisión 0 por defecto es una convención de catálogo y no acredita un timbre ni una aprobación.
+- La ficha muestra los antecedentes una vez, una sola consulta y las referencias. El recorte termina en la lectura del detalle. Omite remisiones, instrucciones al lector, resúmenes adicionales y anexos narrativos de relleno.
+
 ## Elige la consulta
 
 - Discrepancia entre planos o entre plano y EE. TT. Identifica la indicación de cada fuente y solicita la definición aplicable al mismo punto. No elijas precedencia ni equivalencia por cuenta propia.

@@ -1,3 +1,4 @@
+import { requiresHeight } from './vertical'
 import { fold } from './topics'
 import type { Label } from './regions'
 
@@ -67,6 +68,16 @@ export function relevance(query: string, body: string, stamp = '') {
     /(?:inoxidable|galvanizad[ao]|[ø⌀])/.test(b)
   )
     return 'match'
+  // The section through a fence can show mesh, posts and an embedded
+  // foundation without repeating the plan title. Keep it for visual review.
+  if (
+    subject === subjects[5] &&
+    requiresHeight(query) &&
+    /\bmalla\b/.test(b) &&
+    /\b(?:tub|tubo|poste|perfil|pilar)\b/.test(b) &&
+    /\b(?:n\.?t\.?n|n\.?p\.?t|terreno natural)\b/.test(b)
+  )
+    return 'unknown'
   if (subject.test(fold(stamp))) return 'stamp'
   if (
     b.length > 50 &&

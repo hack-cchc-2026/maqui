@@ -59,8 +59,11 @@ const guidance = {
 }
 export type LimitKind = keyof typeof guidance
 export class AnalysisLimit extends AnalysisError {
-  constructor(readonly limit: LimitKind) {
-    super(guidance[limit])
+  constructor(
+    readonly limit: LimitKind,
+    reference?: string,
+  ) {
+    super(guidance[limit] + (reference ? ' Referencia ' + reference + '.' : ''))
   }
 }
 export function checkBudget(limit: keyof typeof budget, count: number) {

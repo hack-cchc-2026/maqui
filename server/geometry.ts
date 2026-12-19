@@ -175,6 +175,7 @@ export function geometryTool(
   record: (s: string) => void,
   validPage: (key: string) => boolean,
   remember?: (text: string) => void,
+  rejected?: () => void,
 ) {
   return tool({
     name: 'calcular_geometria',
@@ -187,7 +188,8 @@ export function geometryTool(
     execute: (data) => {
       charge()
       const result = calculateGeometry(data, validPage)
-      if (!('corregir' in result)) {
+      if ('corregir' in result) rejected?.()
+      else {
         record('Cálculo condicional · ' + data.operacion)
         remember?.(JSON.stringify(result))
       }

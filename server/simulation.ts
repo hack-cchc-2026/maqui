@@ -1,3 +1,4 @@
+import { displayRevision } from '../lib/revision'
 import type { Doc, Finding, Investigation, Issue, Rdi, Source } from '../lib/types'
 import { inspectPdf, sampleReading } from './pdf'
 import { AnalysisError, compare, differenceText, readDocument } from './research'
@@ -84,7 +85,8 @@ export async function simulate(input: Investigation): Promise<Finding> {
 
   const match = findRelated(issue, issued)
   const knownCode = openingCode(text)
-  const target = knownCode ? 'vano ' + knownCode : 'vano señalado'
+  const unit = where.unit ? ' del departamento ' + where.unit : ''
+  const target = (knownCode ? 'vano ' + knownCode : 'vano señalado') + unit
   const question =
     k === 'opening'
       ? isFrame(t)
@@ -95,7 +97,7 @@ export async function simulate(input: Investigation): Promise<Finding> {
       : k === 'finish'
         ? '¿Qué terminación de piso debe considerarse en el recinto indicado?'
         : k === 'duct'
-          ? '¿Qué trazado del ducto debe considerarse en el cruce indicado?'
+          ? '¿Qué trazado del ducto debe considerarse en el cruce indicado' + unit + '?'
           : '¿Qué definición técnica corresponde a la observación indicada y en qué antecedente se sustenta?'
 
   if (match) {
@@ -181,7 +183,7 @@ export async function simulate(input: Investigation): Promise<Finding> {
   for (const row of rows) {
     if (!row) continue
     const { doc, sample } = row
-    actions.push(`Archivo revisado · ${doc.code} rev. ${doc.rev}`)
+    actions.push(`Archivo revisado · ${doc.code} rev. ${displayRevision(doc.rev)}`)
     if (!sample || sample.rev !== doc.rev || sample.code !== doc.code || sample.page > doc.pages) {
       source(doc, {
         kind: 'discarded',
