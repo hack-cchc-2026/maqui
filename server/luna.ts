@@ -208,7 +208,7 @@ export async function investigate(input: Investigation, transport?: typeof fetch
         const pageKey = 'p' + page + '_' + key()
         // Superposición en el visor solo para archivos idénticos. Nunca se envía
         // la lectura del catálogo de muestras como entrada a Luna.
-        const known = rect ? undefined : await sampleReading(bytes)
+        const known = rect || process.env.RDIF_TEST_FIXTURES !== '1' ? undefined : await sampleReading(bytes)
         const zone =
           known?.page === page && known.code === doc.code && known.rev === doc.rev ? known.rect : undefined
         pages.set(pageKey, { doc, page, rect: rect ?? zone })

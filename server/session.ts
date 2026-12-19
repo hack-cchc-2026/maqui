@@ -1,11 +1,23 @@
+import { authorizeEdge, remote, matchIdentity, checkMembership } from './access'
 import { createHmac, randomBytes } from 'node:crypto'
 import { createClient } from '@supabase/supabase-js'
 import { NextRequest, NextResponse } from 'next/server'
 import { z } from 'zod'
-import { demo, scoped, type Session } from './db'
+import { identify, newSite, manage, selectSite } from './accounts'
+import {
+  accounts,
+  localTransaction,
+  hash,
+  createLocalSite,
+  demo,
+  examples,
+  hasLocalSite,
+  scoped,
+  type Session,
+} from './db'
 import { command, Problem, allowed, ensure } from './input'
 import { AnalysisError } from './analysis'
-import { workspace } from './repository'
+import { analysisSettings, workspace } from './repository'
 import { execute } from './service'
 
 const noStore = { 'Cache-Control': 'private, no-store' }
@@ -17,14 +29,16 @@ const sign = (userId: string, site: string) =>
 const demoCookie = 'rdif-demo'
 const sessionCookie = 'rdif-session'
 const siteCookie = 'rdif-site'
-function validateRequest(req: NextRequest) {
+async function validateRequest(req: NextRequest) {
+  const edge = await authorizeEdge(req)
   const host = req.headers.get('host')
-  if (demo())
+  if (!edge && (demo() || accounts()))
     allowed(
       !!host && /^(127\.0\.0\.1|localhost|\[::1\])(:\d+)?$/.test(host) && !process.env.RAILWAY_ENVIRONMENT,
     )
   const origin = req.headers.get('origin')
-  if (origin) allowed(URL.canParse(origin) && new URL(origin).host === host)
+  if (origin)
+    allowed(edge ? origin === 'https://' + host : URL.canParse(origin) && new URL(origin).host === host)
   const source = req.headers.get('sec-fetch-site')
   allowed(!source || source === 'same-origin' || source === 'none')
 }
@@ -44,8 +58,8 @@ export async function session(req: NextRequest, initial = false): Promise<Sessio
   if (demo()) {
     const [id, siteId, signature] = req.cookies.get(demoCookie)?.value.split('.') ?? []
     if (id && siteId && signature === sign(id, siteId)) return { userId: id, siteId }
-    ensure(initial, 'Abre la obra para iniciar la sesión de ensayo.', 401)
-    return { userId: 'field' }
+    ensure(initial, 'Abre la obra para iniciar la sesión local.', 401)
+    return { userId: examples() ? 'field' : 'office' }
   }
   const token = req.cookies.get(sessionCookie)?.value
   ensure(token, 'Ingresa con tu cuenta de obra.', 401)
@@ -53,12 +67,15 @@ export async function session(req: NextRequest, initial = false): Promise<Sessio
   if (error && (!error.status || error.status >= 500))
     throw new Problem('No se pudo verificar la sesión con Supabase. Reintenta.', 503)
   ensure(data.user && !error, 'Tu sesión venció. Vuelve a ingresar.', 401)
+  matchIdentity(req, data.user.email)
+  if (accounts()) return { ...(await identify(data.user, token)), siteId: req.cookies.get(siteCookie)?.value }
   return { userId: data.user.id, siteId: req.cookies.get(siteCookie)?.value, storage: client(token) }
 }
 
 export async function withErrors(req: NextRequest, run: () => Promise<Response>) {
   try {
-    validateRequest(req)
+    await validateRequest(req)
+    await checkMembership(req)
     return await run()
   } catch (e) {
     let status = 503,
@@ -73,9 +90,14 @@ export async function withErrors(req: NextRequest, run: () => Promise<Response>)
       message = e.message
     } else if (e instanceof z.ZodError) {
       status = 422
-      message = e.issues.some((issue) => issue.path[0] === 'file')
-        ? 'Adjunta un archivo PDF de hasta 16 MiB.'
-        : 'Revisa los datos enviados. Una RDI admite una sola problemática y hasta 5.000 caracteres por campo.'
+      if (e.issues.some((issue) => issue.path[0] === 'name' || issue.path[0] === 'names'))
+        message =
+          'Escribe el nombre de la obra (hasta 120 caracteres) y revisa los perfiles (hasta 80 cada uno).'
+      else if (e.issues.some((issue) => issue.path[0] === 'file'))
+        message = 'Adjunta un archivo PDF de hasta 16 MiB.'
+      else
+        message =
+          'Revisa los datos enviados. Una RDI admite una sola problemática y hasta 5.000 caracteres por campo.'
     } else if (e instanceof SyntaxError) {
       status = 400
       message = 'La solicitud no es válida.'
@@ -119,12 +141,20 @@ async function readCommand(req: NextRequest) {
 export async function work(req: NextRequest) {
   const action = req.method === 'POST' ? await readCommand(req) : undefined
   const secure =
+    remote(req) ||
     req.nextUrl.protocol === 'https:' ||
     req.headers.get('x-forwarded-proto') === 'https' ||
     !!process.env.RAILWAY_ENVIRONMENT
   const settings = { httpOnly: true, path: '/api', sameSite: 'strict' as const, secure }
+  if (action && accounts())
+    allowed(
+      req.headers.get('origin') ===
+        (remote(req) ? 'https:' : req.nextUrl.protocol) + '//' + req.headers.get('host'),
+    )
   if (action?.action === 'logout') {
     const token = req.cookies.get(sessionCookie)?.value
+    if (accounts() && token)
+      await localTransaction((q) => q('delete from rdif.sessions where digest=$1', [hash(token)]))
     if (!demo() && token) {
       const { SUPABASE_URL, SUPABASE_PUBLISHABLE_KEY } = process.env
       await fetch(SUPABASE_URL + '/auth/v1/logout?scope=local', {
@@ -139,6 +169,24 @@ export async function work(req: NextRequest) {
     return response
   }
 
+  if (action?.action === 'signup' || action?.action === 'login') matchIdentity(req, action.email)
+  if (action?.action === 'signup') {
+    allowed(accounts())
+    const { error } = await client().auth.signUp({
+      email: action.email,
+      password: action.password,
+      options: { data: { full_name: action.name } },
+    })
+    if (error && error.code !== 'user_already_exists') {
+      if (error.status === 429)
+        throw new Problem('Demasiados intentos. Espera unos minutos antes de solicitar otro correo.', 429)
+      throw new Problem(
+        'No se pudo registrar la cuenta. Comprueba el correo y usa una contraseña segura de al menos 10 caracteres.',
+        422,
+      )
+    }
+    return NextResponse.json({ checkEmail: true }, { headers: noStore })
+  }
   if (action?.action === 'login') {
     allowed(!demo())
     const { data, error } = await client().auth.signInWithPassword({
@@ -152,21 +200,64 @@ export async function work(req: NextRequest) {
       'No se pudo iniciar sesión. Revisa tu correo y contraseña.',
       401,
     )
-    const w = await scoped(
-      { userId: data.user.id, storage: client(data.session.access_token) },
-      false,
-      workspace,
-    )
-    const response = NextResponse.json(w, { headers: noStore })
+    matchIdentity(req, data.user.email)
+    const token = data.session.access_token
+    const actor = accounts()
+      ? await identify(
+          data.user,
+          token,
+          data.session.expires_at ?? Math.floor(Date.now() / 1000) + data.session.expires_in,
+        )
+      : { userId: data.user.id, storage: client(token) }
+    const response = await openWorkspace(actor, true)
     response.cookies.set(sessionCookie, data.session.access_token, {
       ...settings,
       maxAge: data.session.expires_in,
     })
-    response.cookies.set(siteCookie, w.site.id, settings)
     return response
   }
 
+  async function openWorkspace(actor: Session, initial = false) {
+    if (accounts() && initial) {
+      actor.siteId = await selectSite(actor)
+      if (!actor.siteId) {
+        const response = NextResponse.json(
+          { needsSite: true, mode: 'account', account: actor.account, ...analysisSettings() },
+          { headers: noStore },
+        )
+        response.cookies.set(siteCookie, '', { ...settings, maxAge: 0 })
+        return response
+      }
+    }
+    const w = await scoped(actor, false, workspace)
+    const response = NextResponse.json(w, { headers: noStore })
+    if (demo())
+      response.cookies.set(demoCookie, [w.user.id, w.site.id, sign(w.user.id, w.site.id)].join('.'), settings)
+    else response.cookies.set(siteCookie, w.site.id, settings)
+    return response
+  }
+
+  if (action?.action === 'createSite') {
+    allowed(demo() && req.headers.get('origin') === req.nextUrl.protocol + '//' + req.headers.get('host'))
+    return openWorkspace(await createLocalSite(action))
+  }
+  if (!action && demo() && !(await hasLocalSite())) {
+    return NextResponse.json({ needsSite: true, mode: 'demo', ...analysisSettings() }, { headers: noStore })
+  }
+
   let actor = await session(req, !action)
+  if (action?.action === 'newSite') {
+    await newSite(actor, action.name)
+    return openWorkspace(actor)
+  }
+  if (
+    action?.action === 'assignMember' ||
+    action?.action === 'changeMember' ||
+    action?.action === 'cancelMember'
+  ) {
+    await manage(actor, action)
+    return openWorkspace(actor)
+  }
   if (action?.action === 'profile' || action?.action === 'site') {
     ensure(
       action.userId === actor.userId && action.siteId === actor.siteId,
@@ -174,7 +265,7 @@ export async function work(req: NextRequest) {
     )
     if (action.action === 'profile') {
       allowed(demo() && ['field', 'office', 'admin'].includes(action.id))
-      actor = { userId: action.id, siteId: action.id === 'field' ? 'robles' : actor.siteId }
+      actor = { userId: action.id, siteId: actor.siteId }
     } else actor.siteId = action.id
   } else if (action?.action === 'analyze' && req.headers.get('accept') === 'application/x-ndjson') {
     const encoder = new TextEncoder()
@@ -199,10 +290,5 @@ export async function work(req: NextRequest) {
     })
   } else if (action) return NextResponse.json(await execute(actor, action), { headers: noStore })
 
-  const w = await scoped(actor, false, workspace)
-  const response = NextResponse.json(w, { headers: noStore })
-  if (demo())
-    response.cookies.set(demoCookie, [w.user.id, w.site.id, sign(w.user.id, w.site.id)].join('.'), settings)
-  else response.cookies.set(siteCookie, w.site.id, settings)
-  return response
+  return openWorkspace(actor, !action)
 }

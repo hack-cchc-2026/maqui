@@ -4,7 +4,7 @@ export const roles = {
   office: 'Jefe de oficina técnica',
   admin: 'Administrador de obra',
 }
-export type Member = { id: string; name: string; role: Role }
+export type Member = { id: string; name: string; role: Role; email?: string; canUpload?: boolean }
 export type Site = { id: string; name: string }
 export type Doc = {
   id: string
@@ -64,12 +64,17 @@ export type Rdi = {
   updatedAt: string
   alerts: { cited: Doc; current: Doc }[]
 }
+export type PendingMember = { email: string; role: 'field' | 'office'; canUpload: boolean }
+export type Account = { canCreate?: boolean; id: string; name: string; email: string }
 export type Workspace = {
+  examples: boolean
   user: Member
   site: Site
   sites: Site[]
   members: Member[]
-  mode: 'demo' | 'supabase'
+  pending?: PendingMember[]
+  mode: 'demo' | 'supabase' | 'account'
+  account?: Account
   ai: 'demo' | 'openai'
   model: string
   docs: Doc[]
@@ -84,4 +89,8 @@ export type Investigation = {
   issued: Rdi[]
   read: (id: string) => Promise<Uint8Array>
   crop?: Crop
+}
+
+export function canUploadDocuments(member: Member) {
+  return member.role === 'admin' || (member.canUpload ?? member.role === 'office')
 }

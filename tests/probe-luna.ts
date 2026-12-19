@@ -1,5 +1,5 @@
 // Explicit opt-in only. No credentials or document text in diagnostics.
-import { openingExample } from '../lib/examples'
+import { openingExample } from './examples.mjs'
 import { samples } from '../server/pdf-samples'
 import { analyze, AnalysisError, split } from '../server/analysis'
 async function main() {

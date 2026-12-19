@@ -1,4 +1,3 @@
-import { openingExample, multipleExample } from '@/lib/examples'
 import { useEffect, useRef, type ReactNode } from 'react'
 import {
   X,
@@ -49,15 +48,6 @@ export const fields: Record<Exclude<keyof Content, 'sources'>, string> = {
   pending: 'Información pendiente',
 }
 export type Key = keyof typeof fields
-export const samples = [
-  ['Ancho del vano V-01', 'Contrastar arquitectura y estructuras', openingExample],
-  [
-    'Piso del baño',
-    'Revisar las especificaciones técnicas',
-    '¿Qué material de piso se especificó para el baño del depto. 304 en el piso 3 de la torre B?',
-  ],
-  ['Tres observaciones en terreno', 'Separar y revisar cada problema', multipleExample],
-]
 export function when(at: string) {
   return new Date(at).toLocaleString('es-CL', {
     timeZone: 'America/Santiago',
@@ -69,7 +59,7 @@ export function when(at: string) {
 }
 export function task(r: Rdi, m: Member) {
   return r.state === 'draft' || r.state === 'returned'
-    ? r.author.id === m.id
+    ? r.author.id === m.id && r.author.role === m.role
     : r.state === 'office'
       ? m.role === 'office'
       : ['admin', 'approved'].includes(r.state) && m.role === 'admin'
@@ -188,14 +178,7 @@ export function Library({
   hide: () => void
 }) {
   const [q, set] = useState('')
-  const list = docs
-    .filter((d) => d.current && clean(Object.values(d).join(' ')).includes(clean(q)))
-    .sort((a, b) => order(a) - order(b))
-  function order(d: Doc) {
-    return ['A-103', 'E-203', 'EETT', 'A-107', 'D-108'].indexOf(d.code) === -1
-      ? 8
-      : ['A-103', 'E-203', 'EETT', 'A-107', 'D-108'].indexOf(d.code)
-  }
+  const list = docs.filter((d) => d.current && clean(Object.values(d).join(' ')).includes(clean(q)))
   return (
     <aside className="library box">
       <div className="heading">
@@ -207,7 +190,7 @@ export function Library({
           <PanelRightClose />
         </button>
       </div>
-      <SearchBox value={q} set={set} placeholder="Buscar documento" />
+      {docs.length > 0 && <SearchBox value={q} set={set} placeholder="Buscar documento" />}
       <div className="doclist">
         {list.slice(0, 5).map((d) => (
           <button className="docrow" key={d.id} onClick={() => open(d)}>
@@ -221,7 +204,11 @@ export function Library({
             <ChevronRight />
           </button>
         ))}
-        {list.length === 0 && <p className="empty">Sin documentos para esta búsqueda.</p>}
+        {list.length === 0 && (
+          <p className="empty">
+            {docs.length ? 'Sin documentos para esta búsqueda.' : 'Aún no se han cargado documentos.'}
+          </p>
+        )}
       </div>
       <button className="link" onClick={more}>
         Ver documentación <ArrowUpRight />

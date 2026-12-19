@@ -1,3 +1,4 @@
+import { openingExample, multipleExample } from '../tests/examples.mts'
 import { harness, controls } from './harness.mjs'
 import { writeFileSync } from 'node:fs'
 import { execFileSync } from 'node:child_process'
@@ -6,7 +7,7 @@ import assert from 'node:assert/strict'
 const profile = process.argv[2]
 const offline = profile === 'offline'
 const cloud = profile === 'cloud'
-const kit = await harness(profile)
+const kit = await harness(profile, { fixtures: true })
 const path = (key) => kit.out + '/' + key + '.png'
 const elapsed = {}
 let p
@@ -53,7 +54,7 @@ async function main() {
   await enter('FIELD')
   await ui.see(offline ? 'IA simulada' : 'Luna')
   await capture('01-inicio', false)
-  await ui.click(/^Ancho del vano V-01/)
+  await ui.field('Observación de terreno').fill(openingExample)
   const at = Date.now()
   await ui.click('Crear borrador ahora')
   const subject = ui.field('Asunto')
@@ -138,7 +139,7 @@ async function main() {
   ui = controls(p)
   await ui.field('Observación de terreno').waitFor()
   await capture('08-telefono', false)
-  await ui.click(/^Tres observaciones/)
+  await ui.field('Observación de terreno').fill(multipleExample)
   await ui.click('Investigar antecedentes')
   await waitAnalysis()
   assert.equal(await p.locator('section.issue').count(), 3)
@@ -151,7 +152,7 @@ async function main() {
   assert.equal(await p.getByText('Cerrada sin emisión').count(), 2)
   await capture('09-tres-casos')
   await ui.click('Nueva investigación')
-  await ui.click(/^Ancho del vano V-01/)
+  await ui.field('Observación de terreno').fill(openingExample)
   await ui.click('Crear borrador ahora')
   await ui.field('Asunto').fill('Prueba móvil')
   await ui.click('Evidencias')

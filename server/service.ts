@@ -1,3 +1,4 @@
+import { canUploadDocuments } from '../lib/types'
 import { isDeepStrictEqual } from 'node:util'
 import type { Issue, Workspace, Rdi, Crop } from '../lib/types'
 import { allowed, ensure, Problem, type Command } from './input'
@@ -216,7 +217,7 @@ export async function execute(
         extra.ids = await separate(ctx, input.text, input.requestId)
         break
       case 'upload': {
-        allowed(user.role === 'admin' || user.role === 'office')
+        allowed(canUploadDocuments(user))
         const { code, rev, title, type, discipline, file } = input
         const bytes = new Uint8Array(await file.arrayBuffer())
         ensure(Buffer.from(bytes.subarray(0, 5)).toString() === '%PDF-', 'El archivo debe ser un PDF.', 422)

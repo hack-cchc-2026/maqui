@@ -16,6 +16,7 @@ let dir: string
 before(async () => {
   process.env.RDIF_MODE = 'demo'
   process.env.RDIF_AI = 'demo'
+  process.env.RDIF_TEST_FIXTURES = '1'
   delete process.env.RAILWAY_ENVIRONMENT
   dir = await mkdtemp(join(tmpdir(), 'rdif-ensayo-'))
   process.env.RDIF_DATA_DIR = dir
@@ -66,6 +67,7 @@ test('API real valida sesión, origen, rol, obra, forma singular e idempotencia 
   const read = await GET(new NextRequest(url + 'work', { headers: { host } }))
   assert.equal(read.status, 200)
   const w = (await read.json()) as Workspace
+  assert.equal(w.examples, true)
   assert.equal(w.user.role, 'field')
   assert.equal(w.sites.length, 1)
   assert.equal(w.rdis.filter((r) => r.state === 'issued').length, 1)

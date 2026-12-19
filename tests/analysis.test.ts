@@ -28,6 +28,7 @@ async function investigate(
   docs?: Sample[],
   crop?: Investigation['crop'],
 ) {
+  process.env.RDIF_TEST_FIXTURES = '1'
   process.env.RDIF_AI = 'demo'
   const rows = docs ?? (await samples())
   return analyze({
@@ -206,6 +207,7 @@ test('Un recorte es aporte humano y jamás prueba por sí solo una lectura', asy
 })
 
 test('Un fallo de lectura se propaga como error recuperable sin detalles privados', async () => {
+  process.env.RDIF_TEST_FIXTURES = '1'
   process.env.RDIF_AI = 'demo'
   await assert.rejects(
     analyze({
@@ -225,4 +227,23 @@ test('La descripción y su pregunta de seguimiento conservan un único identific
   assert.equal(split('La ménsula está desalineada. ¿Qué tolerancia aplica?').length, 1)
   assert.equal(split('¿Qué nivel se indicó? ¿Cuál es el color del revestimiento?').length, 2)
   assert.equal(split('El ducto interfiere con la viga. Además, el vano requiere definición.').length, 2)
+})
+
+test('Una obra vacía de ejemplos no obtiene lecturas sintéticas ni siquiera con códigos conocidos', async (t) => {
+  const previous = process.env.RDIF_TEST_FIXTURES
+  t.after(() => {
+    if (previous === undefined) delete process.env.RDIF_TEST_FIXTURES
+    else process.env.RDIF_TEST_FIXTURES = previous
+  })
+  delete process.env.RDIF_TEST_FIXTURES
+  process.env.RDIF_AI = 'demo'
+  const finding = await analyze({
+    issue: issue(primary),
+    docs: (await samples()).map(({ doc }) => doc),
+    read: async () => assert.fail('No debe consultar el catálogo de muestras.'),
+    issued: [],
+  })
+  assert.equal(finding.outcome, 'missing')
+  assert.match(finding.summary, /desactivada/)
+  assert.deepEqual(finding.sources, [])
 })

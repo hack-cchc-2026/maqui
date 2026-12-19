@@ -1,5 +1,5 @@
-import type { Content, Doc, Event, Issue, Rdi, Topic, Workspace } from '../lib/types'
-import { demo, hash, type Query, type Scope } from './db'
+import type { PendingMember, Content, Doc, Event, Issue, Rdi, Topic, Workspace } from '../lib/types'
+import { demo, examples, hash, type Query, type Scope } from './db'
 import { activeSignatures, alerts, type Acknowledgement } from './workflow'
 
 type Aggregate = Pick<Rdi, 'id' | 'state' | 'version' | 'versions' | 'issueId'> & {
@@ -17,6 +17,13 @@ export async function documents({ q, site }: Scope) {
 }
 export function acceptedRevisions(timeline: Aggregate['timeline'], version: number) {
   return Object.assign({}, ...timeline.filter((t) => t.e.version === version && t.ack).map((t) => t.ack))
+}
+
+export function analysisSettings(): Pick<Workspace, 'ai' | 'model'> {
+  return {
+    ai: process.env.RDIF_AI === 'openai' ? 'openai' : 'demo',
+    model: process.env.OPENAI_MODEL || 'gpt-6-luna',
+  }
 }
 
 export async function workspace(ctx: Scope): Promise<Workspace> {
@@ -65,12 +72,20 @@ export async function workspace(ctx: Scope): Promise<Workspace> {
     site,
     sites,
     members,
+    pending:
+      ctx.account && user.role === 'admin'
+        ? await q<PendingMember>(
+            'select email,role,can_upload as "canUpload" from rdif.pending_members where site_id=$1 order by email',
+            [site.id],
+          )
+        : undefined,
     docs,
     issues,
     rdis,
-    mode: demo() ? 'demo' : 'supabase',
-    ai: process.env.RDIF_AI === 'openai' ? 'openai' : 'demo',
-    model: process.env.OPENAI_MODEL || 'gpt-6-luna',
+    mode: ctx.account ? 'account' : demo() ? 'demo' : 'supabase',
+    account: ctx.account,
+    examples: examples(),
+    ...analysisSettings(),
   }
 }
 

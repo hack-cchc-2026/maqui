@@ -78,7 +78,7 @@ export async function simulate(input: Investigation): Promise<Finding> {
       kind: 'consulted',
       page: crop.page,
       rect: crop.rect,
-      note: 'Selección humana. La simulación solo verifica los archivos completos del ensayo. Para interpretar este recorte utiliza Luna.',
+      note: 'Selección humana. Para interpretar este recorte utiliza Luna.',
     })
   }
 
@@ -124,6 +124,14 @@ export async function simulate(input: Investigation): Promise<Finding> {
   }
   function clear(summary: string): Finding {
     return { outcome: 'clear', sources, actions, pending: '', summary, question }
+  }
+  if (process.env.RDIF_TEST_FIXTURES !== '1') {
+    return missing(
+      docs.length
+        ? 'Verifica la revisión y la página antes de incluirlas en tu consulta.'
+        : 'Agrega un documento de respaldo en Documentación.',
+      'Se revisó el historial de esta obra. La lectura automática de los PDF está desactivada. Puedes abrirlos en el visor y continuar manualmente.',
+    )
   }
   if (k !== 'opening' && k !== 'finish') {
     return missing(

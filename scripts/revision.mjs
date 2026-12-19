@@ -1,9 +1,10 @@
+import { openingExample } from '../tests/examples.mts'
 // Ensayo separado y limpio de reemplazo de planos, sin emitir una RDI del vano.
 import { harness, controls } from './harness.mjs'
 import assert from 'node:assert/strict'
 const profile = process.argv[2] || 'offline'
 if (!['luna', 'offline'].includes(profile)) throw Error('Usa una base de ensayo local')
-const kit = await harness(profile)
+const kit = await harness(profile, { fixtures: true })
 let p
 try {
   await kit.launch()
@@ -14,7 +15,7 @@ try {
     await result.waitFor({ timeout: 145000 })
     assert.match(await result.innerText(), outcome)
   }
-  await click(/^Ancho del vano V-01/)
+  await field('Observación de terreno').fill(openingExample)
   await click('Crear borrador ahora')
   await see(/200 mm/)
   if (profile === 'offline') {
@@ -74,7 +75,9 @@ try {
   console.log('Aviso, bloqueo, equivalencia tras sustitución 04 → 05 y cierre verificados.')
   if (profile === 'offline') {
     await click('Nueva investigación')
-    await click(/^Piso del baño/)
+    await field('Observación de terreno').fill(
+      '¿Qué material de piso se especificó para el baño del depto. 304 en el piso 3 de la torre B?',
+    )
     await click('Crear borrador ahora')
     await click('Revisar propuesta')
     await click('Aceptar propuesta')

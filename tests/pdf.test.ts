@@ -138,7 +138,8 @@ test('El PDF conserva folio, hora de Santiago y versiones individuales. Solo inc
   assert.match(body, /Muñoz/)
   assert.equal(body.match(/v2/g)?.length, 2)
   assert.equal(body.match(/v3/g)?.length, 1)
-  assert.match(body, /datos ficticios/)
+  assert.match(body, /Aprobaciones internas/)
+  assert.doesNotMatch(body, /datos ficticios|simulada/)
   assert.doesNotMatch(body, /A-107|REF-01|borrosa/)
 })
 

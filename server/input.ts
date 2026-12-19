@@ -16,6 +16,11 @@ export function allowed(condition: unknown): asserts condition {
 }
 
 const id = z.string().trim().min(1).max(160)
+const name = z
+  .string()
+  .trim()
+  .regex(/^[^\p{Cc}\p{Cs}\p{Zl}\p{Zp}]*$/u)
+const memberName = name.max(80)
 const text = z.string().trim().min(1).max(5000)
 const field = z.string().max(5000)
 const unit = z.number().min(0).max(1)
@@ -51,7 +56,34 @@ const expected = {
   version: z.number().int().positive(),
   state: z.enum(['draft', 'office', 'admin', 'returned', 'approved', 'issued', 'closed']),
 }
+const role = z.enum(['field', 'office'])
 export const command = z.discriminatedUnion('action', [
+  z.strictObject({
+    action: z.literal('createSite'),
+    name: name.min(1).max(120),
+    names: z.strictObject({ field: memberName, office: memberName, admin: memberName }).optional(),
+  }),
+  z.strictObject({
+    action: z.literal('signup'),
+    name: memberName.min(1),
+    email: z.email(),
+    password: z.string().min(10).max(128),
+  }),
+  z.strictObject({ action: z.literal('newSite'), name: name.min(1).max(120) }),
+  z.strictObject({
+    action: z.literal('assignMember'),
+    ...auth,
+    email: z.email(),
+    role,
+    canUpload: z.boolean().optional(),
+  }),
+  z.strictObject({ action: z.literal('cancelMember'), ...auth, email: z.email() }),
+  z.strictObject({
+    action: z.literal('changeMember'),
+    ...target,
+    role: role.or(z.literal('inactive')),
+    canUpload: z.boolean().optional(),
+  }),
   z.strictObject({ action: z.literal('login'), email: z.email(), password: z.string().min(1).max(1024) }),
   z.strictObject({ action: z.literal('logout'), userId: id.optional(), siteId: id.optional() }),
   z.strictObject({ action: z.literal(['profile', 'site', 'create', 'dismiss']), ...target }),

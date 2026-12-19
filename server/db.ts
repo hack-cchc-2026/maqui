@@ -4,16 +4,17 @@ import { createHash } from 'node:crypto'
 import type { PGlite, Transaction } from '@electric-sql/pglite'
 import type { SupabaseClient } from '@supabase/supabase-js'
 import postgres from 'postgres'
-import { allowed, ensure } from './input'
-import type { Site, Member, Doc } from '../lib/types'
+import { allowed, ensure, type Command } from './input'
+import type { Site, Member, Doc, Account } from '../lib/types'
 
-export type Session = { userId: string; siteId?: string; storage?: SupabaseClient }
+export type Session = { userId: string; account?: Account; siteId?: string; storage?: SupabaseClient }
 export type Query = <T = never>(
   sql: string,
   params?: (string | number | boolean | Uint8Array | null)[],
 ) => Promise<T[]>
 export type Scope = {
   q: Query
+  account?: Account
   user: Member
   site: Site
   sites: Site[]
@@ -21,6 +22,8 @@ export type Scope = {
   storage?: SupabaseClient
 }
 export const demo = () => process.env.RDIF_MODE === 'demo'
+export const accounts = () => process.env.RDIF_MODE === 'account'
+export const examples = () => demo() && process.env.RDIF_TEST_FIXTURES === '1'
 export const hash = (bytes: string | Uint8Array) => createHash('sha256').update(bytes).digest('hex')
 const roots = globalThis as typeof globalThis & { rdifLocal?: Promise<PGlite>; rdifPool?: postgres.Sql }
 export const localQuery =
@@ -33,19 +36,23 @@ export const cloudQuery =
     Array.from(await tx.unsafe(sql, params)) as T[]
 
 async function initLocal() {
-  ensure(demo() && process.env.RDIF_DATA_DIR, 'Datos locales sin configurar.', 503)
+  ensure((demo() || accounts()) && process.env.RDIF_DATA_DIR, 'Datos locales sin configurar.', 503)
   const { PGlite } = await import('@electric-sql/pglite')
   const db = await PGlite.create(join(process.env.RDIF_DATA_DIR, 'pg'))
   try {
     const { rows } = await db.query<{ schema: string | null }>(`select to_regclass('rdif.sites') as schema`)
     if (!rows[0].schema) {
-      const { seed } = await import('./seed')
       const ddl = await readFile(join(process.cwd(), 'migrations', '001_core.sql'), 'utf8')
       await db.transaction(async (tx) => {
         await tx.exec(ddl)
-        await seed(localQuery(tx))
+        if (examples()) {
+          const { seed } = await import('./seed')
+          await seed(localQuery(tx))
+        }
       })
     }
+    if (accounts())
+      await db.exec(await readFile(join(process.cwd(), 'migrations', '003_local_accounts.sql'), 'utf8'))
     return db
   } catch (e) {
     await db.close()
@@ -57,14 +64,43 @@ export async function closeLocal() {
   if (instance) await instance.close()
   delete roots.rdifLocal
 }
+export async function localTransaction<T>(run: (q: Query) => Promise<T>): Promise<T> {
+  allowed(demo() || accounts())
+  const db = await (roots.rdifLocal ??= initLocal().catch((e) => {
+    delete roots.rdifLocal
+    throw e
+  }))
+  return db.transaction((tx) => run(localQuery(tx)))
+}
+
+const siteExists = async (q: Query) => (await q('select 1 from rdif.sites limit 1')).length > 0
+export const hasLocalSite = () => localTransaction(siteExists)
+const localNames = { field: 'Terreno', office: 'Oficina técnica', admin: 'Administración' }
+
+export function createLocalSite({
+  name,
+  names,
+}: Extract<Command, { action: 'createSite' }>): Promise<Session> {
+  return localTransaction(async (q) => {
+    // No hay ninguna fila de obra que bloquear durante la primera alta.
+    await q('lock table rdif.sites in share row exclusive mode')
+    ensure(!(await siteExists(q)), 'Ya existe una obra local. Actualiza la página para abrirla.')
+    const siteId = crypto.randomUUID()
+    await q('insert into rdif.sites(id,name) values ($1,$2)', [siteId, name])
+    for (const role of ['field', 'office', 'admin'] as const) {
+      await q('insert into rdif.members(site_id,id,name,role) values ($1,$2,$3,$2)', [
+        siteId,
+        role,
+        names?.[role] || localNames[role],
+      ])
+    }
+    return { userId: 'office', siteId }
+  })
+}
+
 export async function transaction<T>(session: Session, run: (q: Query) => Promise<T>): Promise<T> {
-  if (demo()) {
-    const db = await (roots.rdifLocal ??= initLocal().catch((e) => {
-      delete roots.rdifLocal
-      throw e
-    }))
-    return db.transaction((tx) => run(localQuery(tx)))
-  }
+  if (accounts()) allowed(session.account && session.userId === session.account.id)
+  if (demo() || accounts()) return localTransaction(run)
   ensure(
     process.env.RDIF_MODE === 'supabase' && process.env.DATABASE_URL && session.storage,
     'Supabase sin configurar.',
@@ -101,12 +137,14 @@ export async function scoped<T>(session: Session, write: boolean, run: (scope: S
     allowed(site)
     await q('select id from rdif.sites where id=$1 ' + (write ? 'for update' : 'for share'), [site.id])
     const members = await q<Member>(
-      'select id,name,role from rdif.members where site_id=$1 and active order by role desc',
+      accounts()
+        ? 'select m.id,m.name,m.role,a.email,m.can_upload as "canUpload" from rdif.members m join rdif.accounts a on a.id=m.id where m.site_id=$1 and m.active order by m.role desc'
+        : 'select id,name,role from rdif.members where site_id=$1 and active order by role desc',
       [site.id],
     )
     const user = members.find((m) => m.id === session.userId)
     allowed(user)
-    return run({ q, user, site, sites, members, storage: session.storage })
+    return run({ q, user, site, sites, members, account: session.account, storage: session.storage })
   })
 }
 
@@ -174,6 +212,6 @@ export async function addDocument(ctx: Pick<Scope, 'q' | 'site' | 'storage'>, do
     await q('insert into rdif.library(site_id,revision_id,scope) values ($1,$2,$3)', [
       site.id,
       id,
-      'Referencia de ensayo · ' + discipline,
+      'Referencia · ' + discipline,
     ])
 }

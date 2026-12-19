@@ -226,15 +226,9 @@ export async function renderRdi(rdi: Rdi, site: Site): Promise<Uint8Array> {
   pages.forEach((current, index) => {
     page = current
     box(792, 0.7, grey)
-    const mode = process.env.RDIF_AI === 'demo' ? '   /   Perfil con IA simulada' : ''
-    draw(
-      'Demostración con datos ficticios   /   Horas de Santiago de Chile' + mode,
-      left,
-      812,
-      9,
-      regular,
-      dim,
-    )
+    const note =
+      process.env.RDIF_TEST_FIXTURES === '1' ? 'Ensayo con datos ficticios' : 'Aprobaciones internas'
+    draw(note + '   /   Horas de Santiago de Chile', left, 812, 9, regular, dim)
     draw('Pág. ' + (index + 1) + ' de ' + pages.length, 489, 812, 9, bold, dim)
   })
   return pdf.save()

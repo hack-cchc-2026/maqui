@@ -426,6 +426,20 @@ header {
   gap: 10px;
 }
 .site {
+  min-width: 0;
+}
+.site span,
+.user b {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  display: block;
+}
+.user > span:not(.avatar) {
+  min-width: 0;
+  max-width: 220px;
+}
+.site {
   font-size: 15px;
   font-weight: 650;
 }
@@ -440,6 +454,7 @@ header {
   color: var(--muted);
 }
 .user {
+  flex-shrink: 0;
   padding-left: 22px;
   border-left: 1px solid var(--line);
   text-align: left;
@@ -620,17 +635,6 @@ input::placeholder {
   opacity: 1;
   color: #526979;
 }
-.exampleshead {
-  margin-top: 8px;
-}
-.exampleshead h2 {
-  font-size: 17px;
-}
-.examples.box {
-  padding: 0 20px;
-  margin-top: -6px;
-}
-.examples button,
 .docrow {
   display: flex;
   align-items: center;
@@ -640,28 +644,20 @@ input::placeholder {
   width: 100%;
   padding: 15px 2px;
 }
-.examples button + button,
 .docrow + .docrow {
   border-top: 1px solid #e5ebef;
 }
-.examples button > svg,
 .docrow > svg,
 .listrow > svg,
 .listrow button > svg {
   color: #79909d;
   width: 16px;
 }
-.examples button:hover,
 .docrow:hover,
 .listrow:hover,
 .casehead:hover {
   color: var(--teal);
 }
-.examples button:hover > svg {
-  transform: translateX(3px);
-  color: var(--teal);
-}
-.exIcon,
 .docicon,
 .number {
   display: grid;
@@ -673,22 +669,15 @@ input::placeholder {
   background: #e4f4f1;
   color: #04796c;
 }
-.exIcon svg.lucide {
-  width: 21px;
-  height: 21px;
-}
-.ex1,
 .struct,
 .avatar.office {
   background: #e8f0fc;
   color: #315f9e;
 }
-.ex2,
 .ref {
   background: #f1edfb;
   color: #7456aa;
 }
-.examples small,
 .docrow small {
   margin-top: 2px;
 }
@@ -848,6 +837,47 @@ input::placeholder {
 .warning .bar {
   margin-top: 10px;
   justify-content: space-between;
+}
+.first-doc {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  text-align: center;
+  padding-block: clamp(42px, 9vw, 105px);
+}
+.first-doc > span {
+  display: grid;
+  place-items: center;
+  width: 68px;
+  height: 68px;
+  border-radius: 20px;
+  background: var(--pale);
+  color: var(--teal);
+  margin-bottom: 18px;
+}
+.first-doc > span svg.lucide {
+  width: 32px;
+  height: 32px;
+}
+.first-doc h2 {
+  font-size: 23px;
+}
+.first-doc p {
+  max-width: 420px;
+  margin-top: 10px;
+}
+.first-doc button {
+  margin: 24px 0 12px;
+}
+.analysis-note {
+  display: flex;
+  gap: 10px;
+  align-items: flex-start;
+  padding-inline: 6px;
+  color: var(--teal);
+}
+.analysis-note p {
+  font-size: 13px;
 }
 .empty {
   padding: 35px 4px;
@@ -1173,9 +1203,6 @@ dialog.wide {
   .docrow {
     padding: 19px 0;
   }
-  .examples button {
-    padding: 17px 2px;
-  }
 }
 @media (max-width: 1220px) {
   :root {
@@ -1218,9 +1245,6 @@ dialog.wide {
   }
   .library {
     padding: 16px;
-  }
-  .examples.box {
-    padding: 0 15px;
   }
   .inputbox .heading h2 {
     font-size: 17px;
@@ -1495,16 +1519,6 @@ dialog.wide {
   .inputbox .actions button {
     font-size: 14px;
   }
-  .exampleshead {
-    margin: 7px 0 3px;
-  }
-  .examples button {
-    gap: 10px;
-  }
-  .examples button b {
-    font-size: 13.5px;
-  }
-  .examples small,
   .docrow small {
     font-size: 12px;
   }
@@ -1607,7 +1621,17 @@ header {
     padding-block: 21px;
     margin-bottom: 22px;
   }
-  .examples button {
-    padding: 13px 2px;
-  }
+}
+dialog.wide[aria-label='Carga masiva'] {
+  width: min(96vw, 1180px);
+  max-height: 94dvh;
+}
+.doc-buttons {
+  justify-content: center;
+}
+.first-doc .doc-buttons {
+  margin: 22px 0 14px;
+}
+.first-doc .doc-buttons button {
+  margin: 0;
 }

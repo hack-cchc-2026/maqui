@@ -84,7 +84,11 @@ export function advance(r: Rdi, by: Member, input: Action, issue: Issue, folio?:
   const a = input.action
   const { state, version } = r
   if (a === 'issue' && state === 'issued' && by.role === 'admin' && input.version === version) return null
-  if (a === 'sign' && r.signatures.some((s) => s.by.id === by.id && s.version === input.version)) return null
+  if (
+    a === 'sign' &&
+    r.signatures.some((s) => s.by.id === by.id && s.by.role === by.role && s.version === input.version)
+  )
+    return null
   ensure(
     version === input.version && state === input.state,
     'Cambió la versión o la etapa. Actualiza la ficha antes de continuar.',
@@ -151,6 +155,11 @@ export function advance(r: Rdi, by: Member, input: Action, issue: Issue, folio?:
     case 'sign': {
       const target = signatures[state]?.[by.role]
       allowed(target)
+      ensure(
+        !r.signatures.some((s) => s.by.id === by.id && s.by.role !== by.role),
+        'Ya firmaste esta ronda con otro cargo. Debe revisar otra persona.',
+        403,
+      )
       ensure(
         state !== 'returned' || r.events.findLast((e) => e.action === 'Devolución')?.version !== version,
         'Guarda la corrección antes de volver a firmar.',

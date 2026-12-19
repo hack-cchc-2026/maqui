@@ -7,9 +7,12 @@ import { chromium } from 'playwright'
 import assert from 'node:assert/strict'
 import { browserPath } from './browser.mjs'
 
-export async function harness(profile) {
+export async function harness(profile, { fixtures = false } = {}) {
+  if (!['offline', 'luna', 'cloud'].includes(profile)) throw Error('Perfil de prueba desconocido')
   const local = profile !== 'cloud'
-  if (profile !== 'offline' && existsSync('.env')) process.loadEnvFile('.env')
+  if (profile !== 'offline') {
+    for (const file of ['.env', '.env.local']) if (existsSync(file)) process.loadEnvFile(file)
+  }
   const needs = profile === 'offline' ? [] : ['OPENAI_API_KEY', 'OPENAI_MODEL']
   if (!local)
     needs.push(
@@ -36,13 +39,22 @@ export async function harness(profile) {
   const name = 'test-' + randomUUID()
   const out = 'test-results/' + profile
   mkdirSync(out, { recursive: true })
+  // Chromium y el servidor local solo heredan variables del sistema.
+  const system =
+    /^(PATH|HOME|LANG|LC_\w+|TZ|TMPDIR|TMP|TEMP|SYSTEMROOT|USERPROFILE|XDG_\w+|LD_LIBRARY_PATH|CHROME_DEVEL_SANDBOX)$/i
+  const isolated = Object.fromEntries(Object.entries(process.env).filter(([key]) => system.test(key)))
+  const serverEnv = { ...isolated, PORT: String(port) }
+  if (profile !== 'offline') {
+    for (const key of [...needs, 'OPENAI_BASE_URL'])
+      if (!key.startsWith('RDIF_') && process.env[key]) serverEnv[key] = process.env[key]
+  }
+  if (local) {
+    serverEnv.RDIF_TEST_NAME = name
+    if (fixtures) serverEnv.RDIF_TEST_FIXTURES = '1'
+  }
   const browser = await chromium.launch({
     headless: true,
-    env: Object.fromEntries(
-      Object.entries(process.env).filter(
-        ([key]) => !/(TOKEN|OPENAI|SECRET|DATABASE|SUPABASE|PASSWORD|API_KEY|RDIF_E2E)/i.test(key),
-      ),
-    ),
+    env: isolated,
     executablePath: browserPath(),
     chromiumSandbox: true,
     args: ['--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE 127.0.0.1'],
@@ -52,7 +64,7 @@ export async function harness(profile) {
   async function launch() {
     const start = Date.now()
     child = spawn(process.execPath, ['scripts/run.mjs', profile], {
-      env: { ...process.env, PORT: String(port), RDIF_TEST_NAME: name },
+      env: serverEnv,
       stdio: 'inherit',
     })
     for (let n = 0; n < 100; n++) {

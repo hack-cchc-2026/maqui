@@ -17,3 +17,8 @@ tmp/
 *.pem
 *.key
 var/cache/
+public/ocr/
+
+# Estado local de la CLI de Supabase
+/supabase/.temp/
+/supabase/.branches/

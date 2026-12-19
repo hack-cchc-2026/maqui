@@ -3,25 +3,20 @@
 import { useState, useRef, useEffect, type FormEvent } from 'react'
 import dynamic from 'next/dynamic'
 import {
-  BookOpenCheck,
   ArrowLeft,
-  ArrowRight,
   ChevronDown,
   Check,
-  ClipboardList,
   FilePlus2,
   FileText,
   FolderOpen,
   Building2,
   CircleHelp,
   ListChecks,
-  Layers3,
   PanelRightOpen,
   LoaderCircle,
   PencilLine,
   Plus,
   RefreshCw,
-  Ruler,
   Search,
   Sparkles,
   X,
@@ -30,12 +25,21 @@ import {
   ChevronRight,
   LogOut,
   WifiOff,
+  UsersRound,
 } from 'lucide-react'
 import { roles, type Doc, type Rdi, type Workspace, type Issue, type Content, type Crop } from '@/lib/types'
-import { type Item, Modal, Avatar, task, docItem, fileUrl, samples, Library, when, nextRole } from './common'
+import { type Item, Modal, Avatar, task, docItem, fileUrl, Library, when, nextRole } from './common'
 import { Interview, Findings, Versions, Diff, Editor, List, Docs, proposal } from './cases'
 import Building from './Building'
+import { documentTypes, disciplines } from '@/lib/catalog'
+import { Access, SiteName, Team } from './Account'
+import styles from './SiteSetup.module.css'
+import { SiteSetup, type Setup } from './SiteSetup'
 
+const BulkUpload = dynamic(() => import('./BulkUpload').then((m) => m.BulkUpload), {
+  ssr: false,
+  loading: () => <p>Preparando la carga…</p>,
+})
 const Viewer = dynamic(() => import('./Viewer'), {
   ssr: false,
   loading: () => <p className="empty">Abriendo visor…</p>,
@@ -59,7 +63,7 @@ type Approval = keyof typeof labels
 type Dialog =
   | Approval
   | 'help'
-  | 'example'
+  | 'bulk'
   | 'upload'
   | 'profile'
   | 'site'
@@ -83,12 +87,23 @@ function Logo() {
     </div>
   )
 }
+type AccountSetup = { needsSite: true; mode: 'account'; account: NonNullable<Workspace['account']> }
+type Initial = Result | Setup | AccountSetup
+async function api(): Promise<Initial>
+async function api(action: 'login', payload: Record<string, unknown>): Promise<Result | AccountSetup>
+async function api(action: 'signup', payload: Record<string, unknown>): Promise<{ checkEmail: true }>
+async function api(
+  action: string | undefined,
+  payload: Record<string, unknown> | FormData,
+  w?: Workspace,
+  onProgress?: (line: string) => void,
+): Promise<Result>
 async function api(
   action?: string,
   payload: Record<string, unknown> | FormData = {},
   w?: Workspace,
   onProgress?: (line: string) => void,
-): Promise<Result> {
+): Promise<Initial | { checkEmail: true }> {
   const auth = w ? { userId: w.user.id, siteId: w.site.id } : {}
   const upload = payload instanceof FormData
   if (upload) for (const [key, value] of Object.entries({ ...auth, action })) payload.set(key, String(value))
@@ -134,11 +149,13 @@ async function api(
     throw Object.assign(new Error(result?.error || 'El servidor no respondió. Vuelve a intentarlo.'), {
       status: response.status,
     })
+  if (result.needsSite && action !== 'login' && (action || w))
+    throw Error('La obra cambió. Recarga la página para continuar.')
   return result
 }
 
 export default function Page() {
-  const [w, setW] = useState<Workspace>()
+  const [w, setW] = useState<Initial>()
   const [error, setError] = useState('')
   const [login, setLogin] = useState(false)
   useEffect(() => {
@@ -157,51 +174,107 @@ export default function Page() {
       live = false
     }
   }, [])
-  async function enter(e: FormEvent<HTMLFormElement>) {
-    e.preventDefault()
-    setError('')
-    try {
-      setW(await api('login', Object.fromEntries(new FormData(e.currentTarget))))
-    } catch (e) {
-      setError((e as Error).message)
-    }
-  }
+  if ((!w && login) || (w && 'needsSite' in w && w.mode === 'account'))
+    return (
+      <AccountAccess
+        canCreate={w?.account.canCreate}
+        email={w?.account.email}
+        accept={setW}
+        reset={() => {
+          setW(undefined)
+          setLogin(true)
+        }}
+      />
+    )
   if (!w)
     return (
       <main className="splash">
         <Logo />
-        {login ? (
-          <form className="box stack" onSubmit={enter}>
-            <h1>Ingresar a la obra</h1>
-            <label className="field">
-              Correo
-              <input type="email" name="email" required autoComplete="username" />
-            </label>
-            <label className="field">
-              Contraseña
-              <input type="password" name="password" required autoComplete="current-password" />
-            </label>
-            <button className="primary">Iniciar sesión</button>
-          </form>
-        ) : (
-          !error && (
-            <p>
-              <LoaderCircle className="spin" /> Abriendo la obra…
-            </p>
-          )
-        )}
-        {error && (
+        {error ? (
           <p role="alert">
             {error} <button onClick={() => location.reload()}>Reintentar</button>
+          </p>
+        ) : (
+          <p>
+            <LoaderCircle className="spin" /> Abriendo la obra…
           </p>
         )}
       </main>
     )
+  if ('needsSite' in w)
+    return (
+      <SiteSetup setup={w} create={async (data) => setW(await api('createSite', data))}>
+        <Logo />
+      </SiteSetup>
+    )
   return <Desk initial={w} />
 }
+function AccountAccess({
+  accept,
+  reset,
+  email,
+  canCreate,
+  resume,
+}: {
+  accept: (result: Initial) => void
+  reset?: () => void
+  email?: string
+  canCreate?: boolean
+  resume?: Workspace
+}) {
+  async function authenticated<T>(request: Promise<T>) {
+    try {
+      return await request
+    } catch (e) {
+      if ((e as { status?: number }).status === 401) reset?.()
+      throw e
+    }
+  }
+  return (
+    <Access
+      email={email}
+      canCreate={canCreate}
+      resume={resume && (resume.account?.email || '')}
+      enter={async (data) => {
+        let result = await api('login', data)
+        if (resume) {
+          if ('needsSite' in result || result.user.id !== resume.user.id)
+            throw Error('Inicia sesión con la cuenta anterior para continuar.')
+          if (result.site.id !== resume.site.id) result = await api('site', { id: resume.site.id }, result)
+        }
+        accept(result)
+      }}
+      register={async (data) => {
+        await api('signup', data)
+      }}
+      create={async (data) => accept(await authenticated(api('newSite', data)))}
+      refresh={async () => {
+        const result = await authenticated(api())
+        accept(result)
+        return 'site' in result
+      }}
+      logout={async () => {
+        await authenticated(api('logout', {}))
+        reset?.()
+      }}
+    >
+      <Logo />
+    </Access>
+  )
+}
+
 function Desk({ initial }: { initial: Workspace }) {
   const [w, set] = useState(initial)
-  const [view, setView] = useState<View>(w.user.role === 'admin' ? 'tasks' : 'new')
+  const [bulkBusy, setBulkBusy] = useState(false)
+  const [expired, setExpired] = useState(false)
+  const canManage = w.mode === 'account' && w.user.role === 'admin'
+  const [view, setView] = useState<View>(
+    w.mode !== 'supabase' && w.user.role !== 'field' && !w.docs.length && !w.issues.length
+      ? 'docs'
+      : w.user.role === 'admin'
+        ? 'tasks'
+        : 'new',
+  )
   const [error, setError] = useState('')
   const [notice, notify] = useState('')
   const [busy, setBusy] = useState(false)
@@ -222,7 +295,6 @@ function Desk({ initial }: { initial: Workspace }) {
   const [progress, run] = useState<Record<string, string>>({})
   const [activity, report] = useState<Record<string, string[]>>({})
   const [crop, setCrop] = useState<Crop>()
-  const area = useRef<HTMLTextAreaElement>(null)
   const requestLock = useRef(false)
   const unsent = useRef(new Map<string, { text: string; place: string; requestId: string }>())
   const role = w.user.role
@@ -237,6 +309,7 @@ function Desk({ initial }: { initial: Workspace }) {
   const todo = w.rdis.filter((x) => task(x, w.user)).length
   const credentials = w.mode === 'demo'
   const local = w.ai === 'demo'
+  const manual = local && !w.examples
   const title =
     view === 'new'
       ? 'Nueva investigación'
@@ -292,9 +365,10 @@ function Desk({ initial }: { initial: Workspace }) {
     setError('')
     void f()
       .catch(async (e) => {
+        if (e.status === 401) setExpired(true)
         if (e.status === 409 || e.status === 403) {
           const fresh = await api().catch(() => null)
-          if (fresh?.site.id === w.site.id && fresh?.user.id === w.user.id) {
+          if (fresh && 'site' in fresh && fresh.site.id === w.site.id && fresh.user.id === w.user.id) {
             set(fresh)
             if (dirty && fresh.rdis.find((x) => x.id === r?.id)?.version !== draft?.version) modal('conflict')
           }
@@ -339,6 +413,7 @@ function Desk({ initial }: { initial: Workspace }) {
       )
       run((p) => ({ ...p, [id]: '' }))
     } catch (e) {
+      if ((e as { status?: number }).status === 401) setExpired(true)
       run((p) => ({ ...p, [id]: (e as Error).message }))
     }
   }
@@ -394,13 +469,6 @@ function Desk({ initial }: { initial: Workspace }) {
       locationText('')
       request('')
     })
-  }
-  function chooseExample(sample: string) {
-    write(sample)
-    request('')
-    locationText('')
-    popup()
-    area.current?.focus()
   }
   function context(i: Issue) {
     choose(i)
@@ -464,10 +532,11 @@ function Desk({ initial }: { initial: Workspace }) {
       if (kind === 'issue') show([{ url: fileUrl('rdi', result.id), label: result.folio!, page: 1 }])
     })
   }
-  function switchTo(kind: 'site' | 'profile' | 'logout', id?: string) {
+  function switchTo(kind: 'newSite' | 'site' | 'profile' | 'logout', id?: string) {
     perform(async () => {
       const saved = await save()
-      const fresh = await call(kind, { id }, saved)
+      const fresh = kind === 'newSite' ? await api(kind, { name: id }) : await call(kind, { id }, saved)
+      if (kind === 'newSite') set(fresh)
       popup()
       if (kind === 'logout') return
       unsent.current.set(JSON.stringify([w.site.id, w.user.id]), { text, place, requestId })
@@ -478,7 +547,7 @@ function Desk({ initial }: { initial: Workspace }) {
       setCrop(undefined)
       if (kind === 'site' || fresh.site?.id !== w.site.id || !fresh.rdis?.some((x) => x.id === current)) {
         groupIds([])
-        go('tasks')
+        go(kind === 'newSite' ? 'docs' : 'tasks')
       } else go('editor', current)
     })
   }
@@ -499,6 +568,19 @@ function Desk({ initial }: { initial: Workspace }) {
     groupIds([i.id])
     go('research', i.id)
   }
+  if (expired)
+    return (
+      <AccountAccess
+        resume={w}
+        accept={(result) => {
+          if ('site' in result) {
+            set(result)
+            setExpired(false)
+            setError('')
+          }
+        }}
+      />
+    )
   const errorBox = error && (
     <div className="notice warning" role="alert">
       <TriangleAlert />
@@ -553,10 +635,10 @@ function Desk({ initial }: { initial: Workspace }) {
   const banner = (
     <span
       className={'mode ' + (local ? 'sim' : '')}
-      title={local ? 'Reglas locales sin inferencia' : w.model}
+      title={manual ? 'Lectura manual de los PDF' : local ? 'Reglas locales sin inferencia' : w.model}
     >
       {local ? <WifiOff /> : <Sparkles />}
-      {local ? 'IA simulada' : 'Luna'} <i />
+      {manual ? 'Sin IA' : local ? 'IA simulada' : 'Luna'} <i />
     </span>
   )
   return (
@@ -584,7 +666,7 @@ function Desk({ initial }: { initial: Workspace }) {
           ))}
         </nav>
         <div className="recents">
-          <div className="caption">RDI recientes</div>
+          {w.rdis.length > 0 && <div className="caption">RDI recientes</div>}
           {w.rdis.slice(0, 4).map((d) => (
             <button key={d.id} onClick={() => open(d)}>
               <FileText />
@@ -603,9 +685,9 @@ function Desk({ initial }: { initial: Workspace }) {
           <div className="modecard">
             <span>
               <i />
-              {credentials ? 'Ensayo local' : 'Supabase Cloud'}
+              {credentials ? 'Obra local' : w.account ? 'Supabase Auth' : 'Supabase Cloud'}
             </span>
-            <small>{credentials ? 'Datos ficticios · PGlite' : 'Sesión individual'}</small>
+            <small>{w.mode !== 'supabase' ? 'Datos en este equipo' : 'Sesión individual'}</small>
           </div>
         </div>
       </aside>
@@ -613,12 +695,21 @@ function Desk({ initial }: { initial: Workspace }) {
         <header>
           <button className="site" aria-label="Elegir obra" onClick={() => popup('site')}>
             <Building2 />
-            {w.site.name}
+            <span title={w.site.name}>{w.site.name}</span>
             <ChevronDown />
           </button>
           <div className="grow" />
           {banner}
-          <button className="user" aria-label="Cambiar perfil" onClick={() => popup('profile')}>
+          {canManage && (
+            <button className={'link ' + styles.teamButton} onClick={() => popup('profile')}>
+              <UsersRound /> Equipo
+            </button>
+          )}
+          <button
+            className="user"
+            aria-label={credentials ? 'Cambiar perfil' : 'Mi cuenta'}
+            onClick={() => popup('profile')}
+          >
             <Avatar user={w.user} />
             <span>
               <b>{w.user.name}</b>
@@ -628,7 +719,7 @@ function Desk({ initial }: { initial: Workspace }) {
           </button>
         </header>
         <div className="mobilecontext">
-          {roles[role]} · {credentials ? 'Datos ficticios locales' : 'Supabase'}
+          {roles[role]} · {credentials ? 'Obra local' : 'Supabase'}
           <button className="icon" aria-label="Guía de uso" onClick={() => popup('help')}>
             <CircleHelp />
           </button>
@@ -704,10 +795,9 @@ function Desk({ initial }: { initial: Workspace }) {
                   </div>
                   <div className="observation">
                     <textarea
-                      ref={area}
                       aria-label="Observación de terreno"
                       maxLength={5000}
-                      placeholder="Ej. Los planos indican dos anchos para la ventana V-01. ¿Cuál corresponde al baño del 304?"
+                      placeholder="Describe el problema, su ubicación y qué necesitas aclarar."
                       value={text}
                       onChange={(e) => {
                         write(e.target.value)
@@ -725,10 +815,12 @@ function Desk({ initial }: { initial: Workspace }) {
                         <MapPin />
                         {place || 'Agregar ubicación'}
                       </button>
-                      <button className="subtle" onClick={() => popup('example')}>
-                        <BookOpenCheck />
-                        Usar ejemplo
-                      </button>
+                      {!visible && (
+                        <button className="subtle" onClick={() => library(true)}>
+                          <PanelRightOpen />
+                          Ver documentos
+                        </button>
+                      )}
                     </div>
                   </div>
                   <div className="actions">
@@ -748,32 +840,16 @@ function Desk({ initial }: { initial: Workspace }) {
                     )}
                   </div>
                 </section>
-                <div className="heading exampleshead">
-                  <h2>Ejemplos de investigación</h2>
-                  {!visible && (
-                    <button className="link" onClick={() => library(true)}>
-                      <PanelRightOpen />
-                      Documentos
-                    </button>
-                  )}
-                </div>
-                <div className="examples box">
-                  {samples.map(([name, desc, sample], i) => {
-                    const Icon = [Ruler, Layers3, ClipboardList][i]
-                    return (
-                      <button key={name} onClick={() => chooseExample(sample)}>
-                        <span className={'exIcon ex' + i}>
-                          <Icon />
-                        </span>
-                        <span className="grow">
-                          <b>{name}</b>
-                          <small>{desc}</small>
-                        </span>
-                        <ArrowRight />
-                      </button>
-                    )
-                  })}
-                </div>
+                {!w.examples && (
+                  <div className="analysis-note">
+                    {local ? <WifiOff /> : <Sparkles />}
+                    <p>
+                      {local
+                        ? 'En modo local puedes redactar y consultar el historial. La lectura de los PDF requiere activar Luna.'
+                        : 'Al investigar o crear un borrador, Luna recibe la observación y puede consultar páginas de los PDF. Usa solo información autorizada.'}
+                    </p>
+                  </div>
+                )}
               </div>
               {visible && (
                 <Library
@@ -832,7 +908,7 @@ function Desk({ initial }: { initial: Workspace }) {
           {(view === 'tasks' || view === 'list') && (
             <List key={view} w={w} tasks={view === 'tasks'} open={open} resume={resume} />
           )}
-          {view === 'docs' && <Docs w={w} open={show} upload={upload} />}
+          {view === 'docs' && <Docs w={w} open={show} upload={upload} bulk={() => popup('bulk')} />}
         </main>
       </div>
       {busy && (
@@ -849,13 +925,15 @@ function Desk({ initial }: { initial: Workspace }) {
       )}
       {dialog && (
         <Modal
-          wide={dialog === 'viewer'}
-          close={() => popup()}
+          wide={dialog === 'viewer' || dialog === 'bulk'}
+          close={() => {
+            if (!bulkBusy) popup()
+          }}
           title={
             {
               ...labels,
               help: 'Guía de uso',
-              example: 'Usar ejemplo',
+              bulk: 'Carga masiva',
               upload: doc ? 'Nueva revisión' : 'Cargar documento',
               profile: credentials ? 'Cambiar perfil' : 'Mi cuenta',
               site: 'Elegir obra',
@@ -907,16 +985,42 @@ function Desk({ initial }: { initial: Workspace }) {
                 <>
                   <p>
                     {w.user.name} · {roles[role]}
+                    {w.account && <small>{w.account.email}</small>}
                   </p>
                   <button className="secondary" onClick={() => switchTo('logout')}>
                     <LogOut />
                     Cerrar sesión
                   </button>
+                  {canManage && (
+                    <Team
+                      w={w}
+                      busy={busy}
+                      assign={(form) => {
+                        const data = Object.fromEntries(new FormData(form))
+                        perform(async () => {
+                          await save()
+                          await call('assignMember', { ...data, canUpload: data.canUpload === 'on' })
+                          form.reset()
+                        })
+                      }}
+                      cancel={(email) =>
+                        perform(async () => {
+                          await call('cancelMember', { email })
+                        })
+                      }
+                      change={(id, role, canUpload) =>
+                        perform(async () => {
+                          await save()
+                          await call('changeMember', { id, role, canUpload })
+                        })
+                      }
+                    />
+                  )}
                 </>
               )}
               <p className="notice">
-                {local ? 'IA simulada · Sin conexión externa' : w.model + ' · Análisis en línea'} ·{' '}
-                {credentials ? 'PGlite local' : 'Supabase Cloud'}
+                {local ? 'Sin conexión externa' : w.model + ' · Análisis en línea'} ·{' '}
+                {w.mode !== 'supabase' ? 'PGlite local' : 'Supabase Cloud'}
               </p>
             </>
           )}
@@ -928,6 +1032,21 @@ function Desk({ initial }: { initial: Workspace }) {
                 {s.id === w.site.id && <Check />}
               </button>
             ))}
+          {dialog === 'site' && w.account?.canCreate && (
+            <form
+              className="stack"
+              onSubmit={(e) => {
+                e.preventDefault()
+                switchTo('newSite', String(new FormData(e.currentTarget).get('name')))
+              }}
+            >
+              <h3>Crear otra obra</h3>
+              <SiteName />
+              <button className="primary" disabled={busy}>
+                <Plus /> Crear obra
+              </button>
+            </form>
+          )}
           {dialog === 'help' && (
             <>
               <h3>De la observación al PDF</h3>
@@ -948,27 +1067,32 @@ function Desk({ initial }: { initial: Workspace }) {
               </ol>
               {credentials && (
                 <p>
-                  Ensayo ficticio. Cambia de perfil desde tu nombre. Los datos locales no se sincronizan con
-                  la nube.
+                  Cambia de perfil desde el menú de usuario. Los tres perfiles comparten los documentos de
+                  esta obra en el equipo.
                 </p>
               )}
               <p className="notice">
                 {local
-                  ? 'IA simulada · Reglas sobre documentos de ejemplo'
+                  ? 'Sin conexión externa. Puedes revisar los PDF manualmente.'
                   : w.model + ' · Solo documentos autorizados para el proveedor configurado'}
               </p>
             </>
           )}
-          {dialog === 'example' &&
-            samples.map(([title, , s]) => (
-              <button className="listrow" key={title} onClick={() => chooseExample(s)}>
-                <span>
-                  <b>{title}</b>
-                  <small>{s}</small>
-                </span>
-                <ChevronRight />
-              </button>
-            ))}
+          {dialog === 'bulk' && (
+            <BulkUpload
+              docs={w.docs}
+              upload={async (form) => {
+                try {
+                  await call('upload', form)
+                } catch (e) {
+                  if ((e as { status?: number }).status === 401) setExpired(true)
+                  throw e
+                }
+              }}
+              done={() => popup()}
+              busyChanged={setBulkBusy}
+            />
+          )}
           {dialog === 'upload' && (
             <form className="stack" onSubmit={beginUpload}>
               {(['code', 'rev', 'title', 'type', 'discipline'] as const).map((k, i) => (
@@ -976,6 +1100,7 @@ function Desk({ initial }: { initial: Workspace }) {
                   {['Código', 'Revisión', 'Título', 'Tipo de documento', 'Especialidad'][i]}
                   <input
                     name={k}
+                    list={k === 'type' ? 'doc-types' : k === 'discipline' ? 'doc-specialties' : undefined}
                     defaultValue={k === 'rev' ? '' : doc?.[k]}
                     maxLength={160}
                     required
@@ -983,13 +1108,23 @@ function Desk({ initial }: { initial: Workspace }) {
                   />
                 </label>
               ))}
+              <datalist id="doc-types">
+                {documentTypes.map((t) => (
+                  <option key={t} value={t} />
+                ))}
+              </datalist>
+              <datalist id="doc-specialties">
+                {disciplines.map((t) => (
+                  <option key={t} value={t} />
+                ))}
+              </datalist>
               <label className="field">
-                PDF autorizado, máximo 16 MB
+                PDF de hasta 16 MiB y 100 páginas
                 <input type="file" accept="application/pdf" required name="file" />
               </label>
               <small>
-                Esta revisión quedará vigente. Se conservarán las anteriores. Usa solo material ficticio o
-                autorizado.
+                La nueva revisión quedará vigente y se conservarán las anteriores. Cargar el PDF no inicia el
+                análisis con IA.
               </small>
               <button className="primary" disabled={busy}>
                 Guardar revisión
@@ -1003,7 +1138,7 @@ function Desk({ initial }: { initial: Workspace }) {
                 <textarea
                   value={reason}
                   maxLength={dialog === 'place' ? 300 : 5000}
-                  placeholder={dialog === 'place' ? 'Piso 3, torre B, depto. 304' : ''}
+                  placeholder={dialog === 'place' ? 'Indica el sector de la obra' : ''}
                   onChange={(e) => explain(e.target.value)}
                   rows={5}
                 />

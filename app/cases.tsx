@@ -8,6 +8,9 @@ import {
   CircleAlert,
   ExternalLink,
   FilePlus2,
+  FolderOpen,
+  Upload,
+  Files,
   FileText,
   GitCompareArrows,
   History,
@@ -18,6 +21,7 @@ import {
   SearchCheck,
   ShieldCheck,
 } from 'lucide-react'
+import { canUploadDocuments } from '@/lib/types'
 import type { Content, Finding, Issue, Rdi, Source, Doc, Workspace } from '@/lib/types'
 import {
   type Item,
@@ -539,7 +543,7 @@ export function Versions({ r }: { r: Rdi }) {
             {e.action} · v{e.version}
           </b>
           <small>
-            {e.by.name} · {when(e.at)}
+            {e.by.name} {e.by.email && <span>({e.by.email})</span>} · {when(e.at)}
           </small>
           {e.reason && <p>{e.reason}</p>}
         </div>
@@ -664,7 +668,11 @@ export function List({
       ))}
       {!list.length && (
         <p className="empty">
-          {tasks ? 'No tienes RDI pendientes de revisión.' : 'No hay RDI con estos filtros.'}
+          {tasks
+            ? 'No tienes RDI pendientes de revisión.'
+            : !w.rdis.length
+              ? 'Aún no hay RDI en esta obra.'
+              : 'No hay RDI con estos filtros.'}
         </p>
       )}
       {tasks && pending.length > 0 && (
@@ -689,15 +697,55 @@ export function Docs({
   w,
   open,
   upload,
+  bulk,
 }: {
   w: Workspace
   open: (items: Item[]) => void
+  bulk: () => void
   upload: (d?: Doc) => void
 }) {
   const [q, set] = useState('')
   const [history, setHistory] = useState(false)
+  const [type, setType] = useState('')
+  const canUpload = canUploadDocuments(w.user)
+  const buttons = canUpload && (
+    <div className="bar wrap doc-buttons">
+      <button className="primary" onClick={() => upload()}>
+        <Upload />
+        Cargar documento
+      </button>
+      <button className="secondary" onClick={bulk}>
+        <Files />
+        Carga masiva
+      </button>
+    </div>
+  )
+  if (!w.docs.length) {
+    return (
+      <section className="box first-doc">
+        <span>
+          <FolderOpen />
+        </span>
+        <h2>{canUpload ? 'Carga el primer documento' : 'Aún no hay documentos'}</h2>
+        <p>
+          {canUpload
+            ? 'Agrega un plano, una especificación u otro antecedente. Registra el código y la revisión que aparecen en el documento.'
+            : 'Pide al administrador de la obra que habilite tu permiso para subir documentación.'}
+        </p>
+        {canUpload && (
+          <>
+            {buttons}
+            <small>PDF sin contraseña · Hasta 16 MiB y 100 páginas</small>
+          </>
+        )}
+      </section>
+    )
+  }
   const docs = w.docs.filter(
-    (d) => (history || d.current) && clean(Object.values(d).join(' ')).includes(clean(q)),
+    (d) =>
+      (!type || d.type === type) &&
+      (history || d.current) &&
+      clean(Object.values(d).join(' ')).includes(clean(q)),
   )
   return (
     <section className="box">
@@ -707,11 +755,15 @@ export function Docs({
           <input type="checkbox" checked={history} onChange={(e) => setHistory(e.target.checked)} />
           Incluir anteriores
         </label>
-        {w.user.role !== 'field' && (
-          <button className="primary" onClick={() => upload()}>
-            Cargar PDF
-          </button>
-        )}
+        <select aria-label="Tipo de documento" value={type} onChange={(e) => setType(e.target.value)}>
+          <option value="">Todos los tipos</option>
+          {Array.from(new Set(w.docs.map((d) => d.type)))
+            .sort()
+            .map((t) => (
+              <option key={t}>{t}</option>
+            ))}
+        </select>
+        {buttons}
       </div>
       {docs.map((d) => (
         <div className="listrow" key={d.id}>
@@ -730,7 +782,7 @@ export function Docs({
             </span>
             <ChevronRight />
           </button>
-          {d.current && w.user.role !== 'field' && (
+          {d.current && canUpload && (
             <button className="link" onClick={() => upload(d)}>
               Nueva revisión
             </button>

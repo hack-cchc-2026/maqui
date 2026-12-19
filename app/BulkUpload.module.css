@@ -1,0 +1,118 @@
+.root {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  max-height: calc(94dvh - 86px);
+}
+.drop {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: center;
+  gap: 4px 12px;
+  text-align: center;
+  color: var(--teal);
+  background: #f2fbf8;
+  border: 1.5px dashed #77b5aa;
+  padding: 20px;
+  border-radius: 12px;
+}
+.drop:hover,
+.drop[data-active='true'] {
+  background: var(--pale);
+  border-color: var(--teal);
+}
+.drop > * {
+  pointer-events: none;
+}
+.batch,
+.fields {
+  display: grid;
+  align-items: end;
+  gap: 12px;
+  grid-template-columns: 1.1fr 0.65fr 2fr 1.35fr 1.2fr;
+}
+.batch {
+  background: var(--bg);
+  padding: 12px;
+  border-radius: 10px;
+  grid-template-columns: auto 1fr 1fr 1fr auto;
+}
+.batch strong {
+  align-self: center;
+}
+.list {
+  display: grid;
+  gap: 10px;
+  min-height: 0;
+  overflow: auto;
+  padding: 4px;
+  margin: -4px;
+  overscroll-behavior: contain;
+}
+.row {
+  padding: 8px 16px 14px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  min-width: 0;
+}
+.fields {
+  margin-top: 8px;
+}
+.fields input[aria-invalid='true'] {
+  border-color: #bf7054;
+}
+.ok {
+  color: var(--teal);
+  padding: 8px 0;
+}
+.notice,
+.error {
+  font-weight: 550;
+  margin-top: 5px;
+}
+.notice {
+  color: #815500;
+}
+.error {
+  color: #a73522;
+}
+@media (max-width: 1000px) {
+  .batch,
+  .fields {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .fields label:nth-child(3),
+  .batch strong {
+    grid-column: 1/-1;
+  }
+}
+@media (max-width: 720px), (max-height: 680px) {
+  .root {
+    overflow: auto;
+    padding: 4px;
+  }
+  .list {
+    overflow: visible;
+    flex: none;
+  }
+  .drop {
+    padding: 12px;
+  }
+  .root > div:last-child {
+    position: sticky;
+    bottom: -4px;
+    background: white;
+    padding: 10px 0;
+    border-top: 1px solid var(--line);
+  }
+}
+@media (max-width: 490px) {
+  .batch,
+  .fields {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .row {
+    padding: 8px 10px 12px;
+  }
+}
