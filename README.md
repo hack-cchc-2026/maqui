@@ -33,7 +33,7 @@ Durante el MVP, el equipo puede acceder a esta misma instalación mediante Cloud
 | Cargo | Responsabilidades |
 | --- | --- |
 | Terreno | Crear RDI y firmar sus propios borradores. Carga desactivada por defecto. |
-| Oficina técnica | Crear sus propias RDI, revisar las de Terreno y preparar las derivadas por Administración. Firmar o devolver. Carga activada por defecto. |
+| Oficina técnica | Crear sus propias RDI, revisar y editar las de Terreno y preparar las derivadas por Administración. Firmar o devolver. Carga activada por defecto. |
 | Administración | Gestionar el equipo y los documentos, crear y derivar RDI, hacer la revisión final, devolver, firmar y emitir. |
 
 Supabase Auth comprueba la identidad. Las obras, los permisos, el historial y los PDF se guardan en este servidor. Las cuentas deben conectarse a la misma instalación. El servidor local escucha en la interfaz de bucle local. Para probar varias personas en un equipo, usa perfiles de navegador separados. Las firmas registran aprobaciones internas por cuenta, cargo y versión.
@@ -43,7 +43,8 @@ Supabase Auth comprueba la identidad. Las obras, los permisos, el historial y lo
 1. En **Mis tareas → Investigaciones abiertas**, abre la observación. Si la ficha solicita comprobar una altura con el nuevo control de cotas, pulsa **Volver a investigar**.
 2. Pulsa **Crear RDI** junto a la consulta. Si Luna verificó una propuesta nueva, el borrador incluye la consulta, los antecedentes y los respaldos del intento revisado. Revisa el contenido y completa los datos del formulario. Si falta una propuesta verificada puedes preparar la consulta manualmente.
 3. Si eres administrador, pulsa **Derivar a Oficina Técnica** desde la investigación o desde tu borrador. Confirma la derivación. La ficha aparecerá en **Mis tareas** de Oficina Técnica. Hace falta al menos una persona activa de Oficina distinta del autor.
-4. Oficina Técnica puede editar, devolver o firmar. Para las RDI de origen administrativo, Administración solo puede aprobar y emitir la versión que firmó Oficina. Si Administración cambia el contenido, debe volver a derivarlo. El historial conserva las aprobaciones previas.
+4. Si Terreno firmó el borrador, Oficina Técnica puede abrirlo desde el correo o **Mis tareas** y pulsar **Editar**. **Guardar cambios** crea una versión y mantiene la firma de Terreno en la versión original. En **Versiones** se pueden comparar los cambios. Al pulsar **Firmar RDI** y confirmar la firma, el borrador pasa a Administración. También se puede devolver al autor con un motivo.
+5. Para las RDI de origen administrativo, Administración solo puede aprobar y emitir la versión que firmó Oficina. Si Administración cambia el contenido, debe volver a derivarlo. El historial conserva las aprobaciones previas.
 
 La derivación es interna. El folio se asigna al confirmar la emisión del PDF.
 

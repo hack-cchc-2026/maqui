@@ -91,8 +91,8 @@ Para ensayar el cambio de revisión durante las firmas, usa oficina técnica o a
 
 - Usa **Acercar**, **Alejar** o el porcentaje para volver al ancho disponible. **Ampliar zona** centra la región citada. **Ocultar marcas** y **Abrir PDF original** permiten comprobar la lámina sin resaltados.
 - La comparación mantiene dos vistas independientes. En pantallas angostas usa los botones superiores para alternar conservando página, ampliación y desplazamiento.
-- Para elegir otro sector, activa **Recortar zona** y arrastra sobre la página. Con teclado, después de activar la herramienta usa las flechas para mover la selección y Mayús junto con las flechas para cambiar el tamaño. Se puede ampliar el recorte localmente. En una investigación editable, **Usar recorte** solicita una nueva evaluación de ese caso.
-- El recorte es una selección humana. En el modo simulado se puede mostrar, pero las lecturas proceden de huellas de muestras conocidas. Con Luna, el agente puede inspeccionar la imagen de la región. No se infieren longitudes a partir de píxeles.
+- En una evidencia utilizada, pulsa **Recortar zona** y arrastra o toca dos esquinas opuestas en la página citada. Con teclado, después de activar la herramienta usa las flechas para mover la selección y Mayús junto con las flechas para cambiar el tamaño. Pulsa **Ampliar** si quieres revisar el encuadre. **Guardar recorte** conserva la selección en la investigación o en una versión del borrador si tienes permiso de edición. No se consulta a Luna.
+- La miniatura y el PDF usan el **Recorte manual**. El sistema conserva la lectura original y oculta las marcas que correspondían al encuadre anterior. Verifica que la zona guardada muestre la evidencia citada. Para cambiarla, abre el detalle y repite la selección.
 - La numeración de página empieza en 1. Las regiones `[x, y, ancho, alto]` usan proporciones de la página visible desde la esquina superior izquierda, entre 0 y 1. El lado mínimo de una selección es 0,5 % del eje correspondiente. El servidor comprueba acceso, vigencia, página y límites antes de usarla.
 
 ## Generación y límites

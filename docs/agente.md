@@ -5,7 +5,7 @@
 1. El servidor delimita la entrada en `server/topics.ts` antes de llamar al proveedor. Extrae ubicación, elemento y especialidades cuando los reconoce. Una cabecera de ubicación explícita puede aplicarse a varias frases. Una ubicación propia de un problema se mantiene en él. Cada caso recibe su identificador persistente en la obra.
 2. El profesional puede editar la observación de una tarjeta. Para corregir una separación dudosa, deja un solo problema por tarjeta y abre una nueva investigación si falta alguno. La separación inicial usa reglas lingüísticas locales, incluso con Luna conectado. Puede fallar si faltan puntuación o referencias explícitas. Verifica el alcance antes de redactar.
 3. La API obtiene las revisiones vigentes y las RDI emitidas de la obra autenticada. Cada petición de investigación trabaja sobre un caso. El servidor comprueba permisos al recuperar los archivos y valida las referencias antes de guardar el resultado. Una investigación tardía se invalida si el caso se cierra o cambia la observación.
-4. La propuesta contiene resultado, interpretación, pregunta, datos pendientes, fuentes y actividad completada. El profesional decide qué incorporar al borrador. Solo las fuentes utilizadas pueden figurar como respaldos. El profesional comprueba que el fragmento visible realmente respalde la afirmación.
+4. La propuesta contiene resultado, interpretación, pregunta, datos pendientes, fuentes y actividad completada. El profesional revisa el borrador al crearlo y puede editarlo antes de firmar. Solo las fuentes utilizadas pueden figurar como respaldos. El profesional comprueba que el fragmento visible realmente respalde la afirmación.
 5. **Crear RDI** guarda el borrador a partir del intento verificado. Si se acaba de crear, tiene los campos de firma completos y conserva respaldos vigentes, se abre **Confirmar firma**. Terreno puede enviarlo a Oficina Técnica y Oficina Técnica a Administración. **Revisar borrador** o cerrar el diálogo conserva el borrador sin firmar. Administración puede derivar su propio borrador a Oficina Técnica para la primera revisión. Reabrir un borrador existente o crearlo manualmente no inicia una firma.
 
 ## Guía de redacción de RDI
@@ -16,7 +16,7 @@ A.4 se redacta en tercera persona. «Se observó» introduce un contraste verifi
 
 La guía distingue materia, antecedentes, consulta, información pendiente y fuentes. Separa solicitudes, respuestas y distribución. Ante un título heredado o dos ubicaciones incompatibles pide verificar la identificación. Una alternativa planteada en terreno requiere evaluación. Si las medidas resultan equivalentes, la persona puede aceptar la aclaración y cerrar sin emitir.
 
-La herramienta de borrador exige una materia de hasta 110 caracteres y una sola pregunta entre signos de interrogación. **Revisar propuesta** conserva un asunto editado por el autor. Si el asunto está vacío o coincide con el inicial, se puede revisar y aceptar el sugerido. Los análisis anteriores sin materia sugerida mantienen el asunto existente.
+La herramienta de borrador exige una materia de hasta 110 caracteres y una sola pregunta entre signos de interrogación. Al pulsar **Crear RDI**, el servidor incorpora el resultado verificado del intento seleccionado. Volver a investigar actualiza los resultados y mantiene intactos los campos y respaldos del borrador existente.
 
 Las pruebas de `tests/agent.test.ts` usan el SDK con un proveedor simulado local. Comprueban el envío de la guía con y sin plantilla, las correcciones de materia y pregunta, y la conservación del asunto manual. La evaluación con el modelo conectado requiere autorización y casos independientes de la muestra.
 
@@ -28,7 +28,15 @@ La aplicación completa los nombres, fechas, folio y firmas desde el flujo autor
 
 ## Razonamiento y consumo por investigación
 
-Luna solicita `reasoning.effort = high` en cada turno de investigación, en la aclaración opcional de contexto y en la verificación independiente. Para dejar margen al razonamiento, los topes de salida son 2.048 tokens en contexto, 4.600 por turno del agente y 4.096 en verificación. Se mantienen los límites de tiempo y de vistas documentales.
+Luna solicita `reasoning.effort = high` en cada turno de investigación y en la aclaración opcional de contexto. El servidor elige el esfuerzo de la segunda lectura tras validar la propuesta y las fuentes utilizadas. Para dejar margen al razonamiento, los topes de salida son 2.048 tokens en contexto, 4.600 por turno del agente y 4.096 en verificación. Se mantienen los límites de tiempo y de vistas documentales.
+
+### Esfuerzo de la verificación
+
+- **Medio** (`medium`) para el contraste de una propiedad nominal explícita en dos documentos vigentes. Por ejemplo, un código, un grado, un material, un diámetro o un espesor. La lectura debe tener respaldo local en el texto de la página o en los rótulos del detalle. Una altura simple entre plano y especificación requiere además una única cota vertical identificable sobre el nivel de referencia.
+- **Alto** (`high`) por defecto, incluidas normas, exigencias condicionadas, título frente al cuerpo de una partida, varias propiedades, cadenas de cotas, recortes manuales, comparaciones corregidas y fuentes de lectura incierta. Si el agente cita dos valores sin crear una comparación estructurada o falta algún otro requisito para el nivel medio, se conserva el alto.
+- Ambos niveles reciben los mismos originales y aplican los mismos controles. Una lectura independiente que discrepa o falla deja el caso pendiente. La aplicación no repite la solicitud con otro esfuerzo para buscar una aprobación. El límite de dos correcciones y el de diez vistas se mantienen.
+
+La actividad indica el esfuerzo solicitado para la segunda lectura. El registro técnico `finding.usage.calls[].effort` distingue el nivel de cada llamada, incluidos los reintentos. El valor general `mixed` indica que se combinaron los dos niveles. En registros antiguos puede faltar el detalle por llamada.
 
 En **Actividad de la investigación** se muestran las llamadas y el consumo del intento actual. La app guarda `finding.usage` junto al resultado, con entrada, salida, total y el detalle de cada envío. Incluye las correcciones del borrador y los reintentos HTTP. En los intentos nuevos, `calls[].durationMs` mide cada envío hasta leer el cuerpo de la respuesta o el fallo de transporte. Ese tiempo ya está incluido en la etapa correspondiente. Las operaciones locales de búsqueda, OCR y medición no suman tokens por sí mismas. Los datos que Luna recibe en turnos posteriores sí cuentan según el proveedor.
 
@@ -50,7 +58,10 @@ Las [herramientas del SDK](https://openai.github.io/openai-agents-js/guides/tool
 | abrir_par | Abre dos páginas en paralelo. Cada página y ampliación conserva su costo en vistas. |
 | calcular_geometria | Calcula pendientes, desniveles, conversiones, perfiles y cabida según mediciones de fuentes abiertas. Los resultados dependen del alcance y las unidades transcritas. |
 | abrir_pagina | Verifica una clave y página. PDF.js representa la página completa o el recorte elegido. El agente recibe una imagen PNG, su clave y hasta 7000 caracteres de apoyo. Los recortes omiten el texto externo. |
-| buscar_en_documentos / buscar_partidas | Busca por contenido o partida en un documento elegido o en las primeras 24 revisiones vigentes. Devuelve hasta ocho candidatos. |
+| buscar_en_documentos / buscar_partidas | Busca texto y numerales en una revisión o en hasta 24 fichas ordenadas por pertinencia. Devuelve hasta ocho páginas candidatas. |
+| buscar_elementos | Prioriza planos, modelos y códigos de elementos, respetando los límites del cajetín. |
+| buscar_propiedades | Pondera coincidencias de material, grado, código, medida y unidad. |
+| buscar_aclaraciones | Localiza posibles respuestas de licitación para que Luna lea la página original. |
 | consultar_indice / leer_texto_pagina | Recupera encabezados o texto auxiliar sin generar una cita. |
 | ampliar_detalle | Recorta una zona de una lámina ya abierta y consume una vista. |
 | comparar_especificaciones | Contrasta propiedades nominales de dos páginas abiertas. Normaliza grafías. La interpretación del material y el alcance requieren verificación. |
@@ -65,7 +76,17 @@ Para reducir lo enviado al proveedor se transmite la [imagen de cada página per
 
 El profesional puede relatar un hallazgo, su ubicación y la decisión pendiente. Ejemplo «Al presentar el marco en el baño del segundo piso, el vano medido difiere del detalle de arquitectura. Quedó pendiente el pedido». El asistente conserva los códigos relacionados. Si falta una referencia decisiva debe pedirla en Información insuficiente. Una coincidencia respaldada se puede cerrar sin emisión. Verificar siempre las fuentes antes de aceptar la sugerencia.
 
-Al cargar un PDF y bajo demanda para revisiones existentes, el servidor usa Poppler y una caché en memoria por contenido. Necesita pdftotext y pdftoppm en PATH. El OCR local en español intenta las dos primeras páginas sin texto por archivo. Puede faltar contenido por escaneo, extracción parcial o límites de tiempo. La búsqueda pondera términos, códigos, encabezados y vectores dispersos de familias de conceptos técnicos. La lista orienta la apertura visual y carece de valor probatorio por sí sola. Los resultados de texto consumen operaciones, las imágenes consumen también vistas. Al reiniciar se reconstruye la caché a demanda.
+Al cargar un PDF y bajo demanda para revisiones existentes, el servidor usa Poppler y una caché en memoria por contenido. Necesita pdftotext y pdftoppm en PATH. El OCR local en español intenta las dos primeras páginas sin texto por archivo. Puede faltar contenido por escaneo, extracción parcial o límites de tiempo. La búsqueda pondera términos, códigos, encabezados y vectores dispersos de familias de conceptos técnicos. La lista orienta la apertura visual y carece de valor probatorio por sí sola. Los resultados de texto consumen operaciones, las imágenes consumen también vistas. La caché en memoria se reconstruye a demanda.
+
+### Índice de revisiones y respuestas de licitación
+
+Al subir o sustituir un PDF en la instalación local, el servidor conserva el texto extraído por página, la marca de OCR y listas de términos normalizados de partidas, elementos y propiedades. La migración 007 guarda este índice comprimido en PGlite, en la misma transacción del documento. Las consultas comprueban membresía, obra, vigencia, revisión, versión del formato y huella SHA-256 del archivo. Las etiquetas se leen del catálogo actual. Borrar el PDF elimina el índice asociado. La instalación con PostgreSQL remoto mantiene la búsqueda en memoria. Una revisión sin índice utilizable se busca a partir del PDF autorizado.
+
+La selección inicial busca en paralelo la partida, el detalle y posibles respuestas de licitación. Las respuestas se localizan por título o tipo y mediante señales de foro en otros antecedentes administrativos. Una coincidencia de elemento, modelo, partida o material distintivo permite proponer la página para lectura visual. Las fechas y las unidades por sí solas son insuficientes. Un PDF sin texto, una respuesta en otra página, abreviaturas o una clasificación imprecisa pueden impedir que se encuentre. Verifica los originales cuando la cobertura sea parcial.
+
+Se abren hasta dos páginas de posibles aclaraciones dentro del límite común de diez vistas. El agente indica si la respuesta afecta al caso y justifica cualquier descarte. El revisor recibe también las vistas descartadas como contexto y puede bloquear la propuesta. Si quedan más candidatas o falta abrir alguna, el resultado queda pendiente de comprobación. Encontrar una pregunta de un oferente no acredita la respuesta del mandante.
+
+Para casos simples con las dos fuentes ya abiertas, Luna recibe instrucciones más cortas y el catálogo sin repetir los fragmentos aportados en las vistas. En geometría conserva la guía completa. En cuadros de ventanas identificadas con cadenas verticales visibles se usa una fila por modelo y página. Se comprueban los mismos ejes, bordes, etapas, parciales y suma total antes de la revisión independiente. En recepción de materiales una coincidencia de espesores se limita al alcance documental y conserva la revisión pendiente de la partida.
 
 Para medir recuperación sin llamar a Luna ejecuta `npx tsx scripts/evaluate-retrieval.ts documento.pdf relatos.txt paginas.json`. Usa una línea por caso con número y espacio, y un arreglo JSON de listas de páginas físicas desde 1, por ejemplo `[[2],[7,8],[]]`. Una lista vacía excluye el caso del denominador. Comprueba separación y cobertura entre diez candidatos. Evalúa la interpretación y las citas aparte con el flujo real de investigación.
 
@@ -77,9 +98,13 @@ Las páginas comparten estadísticas de frecuencia dentro de cada grupo de búsq
 
 Cuando el relato delimita el elemento y pide un contraste técnico, se pueden abrir en paralelo el plano y la página de especificaciones antes del primer turno. Se exige que ambos primeros candidatos tengan al menos dos términos literales y aventajen en un 20 % o más a cada competidor de su grupo. Se excluyen selecciones humanas, copias vinculadas y consultas de historial. Si hay duda, Luna conserva las herramientas para buscar y elegir páginas. La apertura anticipada consume una operación, las vistas y ampliaciones habituales, y queda registrada en Actividad. Un candidato puede descartarse. Su posición en la búsqueda no acredita una lectura.
 
-Las imágenes representadas se reutilizan en memoria hasta 40 entradas o 24 millones de unidades de caché. El PDF debe volver a obtenerse con permiso de obra antes de consultar la caché. El contenido, página y recorte determinan la entrada. El resultado de OCR se guarda temporalmente por hash de imagen. Las lecturas locales se descartan al reiniciar.
+Las imágenes representadas se reutilizan en memoria hasta 40 entradas o 24 millones de unidades de caché. El PDF debe volver a obtenerse con permiso de obra antes de consultar la caché. El contenido, página y recorte determinan la entrada. El resultado de OCR se guarda temporalmente por hash de imagen. Las imágenes temporales se descartan al reiniciar. El índice local por revisión se conserva.
 
 Luna formula la propuesta y el servidor valida claves, unidades, recintos y referencias. La segunda lectura recibe las vistas originales resueltas por las claves exactas de las citas utilizadas, en el mismo orden, incluidas sus ampliaciones. Si falta respaldo para una lectura, la propuesta queda en revisión. Los cálculos solo sirven de apoyo si sus vistas se citan. Para una aclaración o una RDI nueva, otra solicitud al mismo modelo recibe el relato, las afirmaciones y las imágenes ya consultadas de las fuentes utilizadas. No recibe la etiqueta de decisión original ni herramientas. Confirma cada lectura, el alcance, los cálculos y el estado. Esta solicitud consume tiempo y puede generar cargos adicionales, pero reutiliza las vistas y no abre archivos nuevos. El límite total sigue siendo de 110 segundos. Una segunda lectura del mismo modelo puede compartir errores con la primera y no sustituye la revisión profesional.
+
+Para la segunda lectura se mantiene el detalle alto y se conservan el texto nativo y el OCR. Mientras Luna analiza las vistas iniciales, el servidor prepara copias en memoria solo para ese intento. La verificación espera la propuesta validada y usa únicamente las vistas citadas. En las imágenes PNG grandes, el servidor comprueba el contorno píxel a píxel. Puede retirar márgenes completamente blancos y opacos si ahorra al menos un 12 % de superficie, dejando hasta 16 píxeles de margen alrededor de las marcas. No reescala, recolorea ni aplica umbrales de gris. Si la imagen tiene transparencia, el encuadre resultaría demasiado estrecho o falla la operación, usa la original. El visor, el PDF final, las coordenadas y la primera lectura conservan las imágenes originales.
+
+Cuando dos afirmaciones citan exactamente la misma página escrita en un intento, el revisor puede recibir una sola copia de la imagen, el texto y el OCR, con una referencia explícita para la segunda cita. Cada afirmación necesita su propio dictamen. Los planos, los recortes y las revisiones distintas se mantienen separados. Un resultado incompleto queda pendiente de revisión. No se reutilizan decisiones de otros intentos.
 
 - **Consulta resuelta** requiere una aclaración respaldada sin decisión pendiente.
 - **Nueva RDI sugerida** requiere una discrepancia o definición pendiente respaldada. El profesional comprueba la propuesta.
@@ -129,7 +154,7 @@ Las pruebas de `tests/limits.test.ts` cubren los umbrales, incluidas diez vistas
 
 Para una diferencia numérica se comparan elemento, sector, magnitud, dirección, caras y etapa. Atributos ausentes o distintos bloquean la resta. Las medidas en mm, cm y m se convierten a micrómetros enteros. Una lectura de 1,20 m coincide con 1.200 mm. Los separadores ambiguos requieren confirmación. El cálculo no asigna tolerancias. El modelo sigue siendo responsable de interpretar las flechas y referencias visuales. Una clave válida acredita la página consultada, sin garantizar que el modelo leyó bien su contenido.
 
-Un recorte aportado por el profesional es una selección humana. Luna recibe el recorte para inspección y puede solicitar el original. Cuando faltan coordenadas fiables, se abre la página completa. Una medida escrita por el usuario queda como declaración y no genera por sí sola respaldo gráfico.
+El recorte guardado desde el visor es una selección humana para el documento. Se conserva separado del encuadre de Luna y no inicia una investigación. La API de análisis admite una región solo cuando se solicita explícitamente una investigación con ese dato. Cuando faltan coordenadas fiables, se abre la página completa. Una medida escrita por el usuario queda como declaración y no genera por sí sola respaldo gráfico.
 
 ## Trabajo sin red
 
@@ -143,7 +168,7 @@ En un ensayo limpio, la muestra de arquitectura y la de estructuras difieren en 
 
 ## Actividad del agente
 
-La interfaz pide al servidor una respuesta progresiva NDJSON. Cada evento muestra una operación que el servidor ya realizó. La última línea contiene la propuesta validada o un error recuperable. Los datos del catálogo de demostración no se entregan como respuesta al modelo. La huella del PDF solo permite ubicar el rectángulo conocido en el visor una vez que Luna ha abierto la página. Un recorte manual se identifica en la actividad. La vista de fuentes expone de manera destacada los avisos de ilegibilidad, incluso cuando el modelo clasificó la hoja como consultada. Los respaldos admitidos siguen limitados a las lecturas utilizadas.
+La interfaz pide al servidor una respuesta progresiva NDJSON. Cada evento muestra una operación que el servidor ya realizó. La última línea contiene la propuesta validada o un error recuperable. Los datos del catálogo de demostración no se entregan como respuesta al modelo. La huella del PDF solo permite ubicar el rectángulo conocido en el visor una vez que Luna ha abierto la página. El visor identifica el recorte manual en la miniatura y el borrador registra los cambios de encuadre en su historial. La vista de fuentes expone de manera destacada los avisos de ilegibilidad, incluso cuando el modelo clasificó la hoja como consultada. Los respaldos admitidos siguen limitados a las lecturas utilizadas.
 
 ## Comprobaciones
 
@@ -175,7 +200,7 @@ Para las consultas técnicas, el buscador separa el cajetín cuando identifica s
 
 El encuadre se adapta a filas de leyenda, llamadas de detalle y elevaciones contiguas. Cuando un valor confirmado coincide con un rótulo horizontal o vertical completo dentro del recorte, la aplicación puede señalarlo en naranja en la tarjeta, el visor y el anexo. El marco rodea el rótulo y no mide distancias. Se omite si la lectura no se localiza de forma fiable. Ninguna marca altera el original o las imágenes de verificación.
 
-Al aceptar la propuesta, el borrador guarda el identificador de la revisión, la página, las coordenadas normalizadas desde la esquina superior izquierda y la marca de adjunto. El servidor comprueba que el respaldo coincida con la investigación o la versión anterior. El botón «Ampliar» centra el visor en la zona citada. El enlace del documento permite revisar la lámina completa.
+Al crear la RDI con un resultado verificado, el borrador guarda el identificador de la revisión, la página, las coordenadas normalizadas desde la esquina superior izquierda y la marca de adjunto. El servidor comprueba que el respaldo coincida con la investigación o la versión anterior. El botón «Ampliar» centra el visor en la zona citada. El enlace del documento permite revisar la lámina completa.
 
 La vista previa y el PDF emitido reproducen la zona desde el archivo de la revisión citada. Los recortes forman un anexo que se conserva al usar una portada de empresa. Si no se puede recuperar un recorte adjunto, la emisión se detiene. Los documentos ya emitidos permanecen intactos. La aplicación no agrega recortes retroactivamente a investigaciones anteriores.
 
@@ -211,7 +236,7 @@ El visor y las miniaturas pueden aprovechar las imágenes de la investigación. 
 
 La herramienta distingue la misma notación, una equivalencia comprobada, una diferencia, una lectura incompleta y un dato por revisar. Las longitudes se convierten a nanómetros enteros cuando hay una sola medida por lado y la referencia es compatible. Los códigos conservan sus dígitos. Un valor sin unidades, una tolerancia o un cambio de material requieren revisión específica. La posición de una capa puede aportar contexto al evaluar un espesor. No se descarta si también se pide contrastar su posición o si se observa una inversión sobre el mismo soporte.
 
-La propuesta conserva la consecuencia operativa informada en terreno. Los valores coincidentes permanecen en los respaldos y se priorizan las diferencias en la pregunta. El segundo lector recibe los originales, los atributos completos y la redacción resultante. Puede detener tanto una sugerencia de RDI como una aclaración. El folio y las firmas pertenecen al flujo de revisión de la aplicación.
+La propuesta conserva la consecuencia operativa informada en terreno. Si la observación describe una partida pendiente y la propuesta inventa un pedido pendiente, se pide corregir dentro del límite del intento antes de la segunda lectura. Los valores coincidentes permanecen en los respaldos y se priorizan las diferencias en la pregunta. El segundo lector recibe los originales, los atributos completos y la redacción resultante. Puede detener tanto una sugerencia de RDI como una aclaración. El folio y las firmas pertenecen al flujo de revisión de la aplicación.
 
 ## Verificación de alturas y partidas
 
@@ -232,3 +257,19 @@ Si el relato enumera elementos en conjunto, el agente evita volver a pedir que s
 La referencia de la forma `LUNA-XXXXXXXXXX` identifica un intento. Para investigar un aviso en la instalación local, busca el código en el registro del servicio con `journalctl --user -u maqui-rdi-local.service --since '1 hour ago' --grep 'LUNA-XXXXXXXXXX'`. Sustituye el ejemplo por la referencia que aparece en la ficha. Los eventos de diagnóstico registran etapa, categoría, estado HTTP cuando existe, duración, número de solicitudes y reintento. Excluyen credenciales, respuestas crudas, textos de usuario y documentos.
 
 La investigación comparte un único reintento de transporte entre el análisis y la verificación, con el mismo plazo. Se limita a fallos transitorios de red y HTTP 408, 500, 502, 503 o 504. Respeta la indicación de no reintentar y las esperas del proveedor, hasta 1,5 segundos. Las esperas mayores, la cuota y los problemas de autenticación requieren intervención. La comprobación opcional del contexto no consume ese reintento. La aplicación no repite escrituras, firmas ni emisiones. Si la segunda lectura falla, el resultado queda en revisión y las fuentes quedan como consultadas.
+
+## Selección inicial y prelación documental
+
+La investigación inicial conserva el esfuerzo alto. Si el relato identifica el elemento y pide contrastar un plano con una especificación, se evalúa la ventaja de la partida frente a las demás especificaciones. Un presupuesto con un título parecido sigue disponible en el catálogo. Cuando tanto el plano como la partida destacan, se abren juntos antes de la primera llamada. Se respetan los límites de vistas, el recorte humano, las copias vinculadas y las aclaraciones de alcance. El catálogo conserva las claves y evita repetir los fragmentos ya enviados con la vista.
+
+Para un código o espesor simple, preparar el borrador y comparar las dos lecturas literales puede hacerse en una sola operación. Se comprueban ambas vistas, la propiedad y la unidad. Las cotas encadenadas conservan su cálculo por elemento y extremos. La segunda lectura sigue siendo obligatoria para proponer una RDI o aclarar el caso.
+
+### Qué revisa la herramienta de prelación
+
+Una propuesta de RDI aceptada por la segunda lectura activa una búsqueda local en las revisiones vigentes de especificaciones técnicas, bases administrativas generales y especiales y contratos. La herramienta reutiliza el índice de texto autorizado. No requiere otra llamada al modelo ni añade vistas de PDF al análisis visual. Reconoce expresiones de prioridad, listas con continuación en la página siguiente y algunas restricciones por especialidad. Omite coincidencias de evaluación de ofertas y desempates.
+
+La advertencia **Revisar prelación documental** permite desplegar extractos y abrir la página original desde el resultado y el borrador. Antes de firmar, revisa el ámbito, las excepciones y las aclaraciones. Una diferencia entre el título y el cuerpo de una misma partida requiere revisar su alcance específico. La jerarquía entre documentos, por sí sola, no permite elegir el valor.
+
+Las referencias de prelación quedan asociadas con la revisión, la página y la versión del borrador. Al quitar todos los respaldos también se retira la nota. Si cambia una revisión citada se aplican los controles de vigencia habituales. El formulario de la RDI incluye una nota breve junto a los respaldos, también cuando acompaña una portada corporativa. Los PDF ya emitidos se conservan íntegros.
+
+La detección depende de la clasificación, el título o el código del documento y del texto extraíble. Se conserva el primer pasaje pertinente de cada página. Hay un máximo de doce páginas citadas y un presupuesto de 2,5 segundos para la búsqueda local. Las páginas sin texto nativo o con solo OCR, los documentos inaccesibles y los límites alcanzados generan un aviso de búsqueda parcial en Actividad. La ausencia de aviso de prelación no acredita que no haya una regla. Comprueba los originales, incluidos los contratos y anexos que no estén cargados.

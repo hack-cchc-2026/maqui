@@ -17,14 +17,14 @@ La migración `003_local_accounts.sql` se aplica únicamente en la base local de
 | Estado | Responsable | Acción y destino |
 |---|---|---|
 | `draft` | Autor de terreno u oficina | Completar, guardar, cerrar o firmar. Terreno pasa a `office`. Oficina de origen pasa directamente a `admin`. |
-| `office` | Oficina técnica | Revisar y firmar hacia `admin`, devolver al autor o cerrar con motivo. |
+| `office` | Oficina técnica | Editar y guardar sin salir de `office`, firmar hacia `admin`, devolver al autor o cerrar con motivo. |
 | `admin` | Administración | Editar, firmar hacia `approved`, devolver al autor o cerrar. |
 | `returned` | Autor original | El motivo y las firmas de la ronda anterior siguen disponibles. Guardar una corrección y volver a firmar según el origen. |
 | `approved` | Administración | Exportar a `issued`. Si edita, regresa a `admin` y necesita otra firma final. Puede devolver o cerrar. |
 | `issued` | Miembros de la obra | Consultar y descargar el archivo inmutable. Es el único estado que alimenta la memoria de consultas. |
 | `closed` | Miembros de la obra | Cierre con motivo, sin folio. Se mantienen los eventos del documento. |
 
-**Política C.** El indicador `policy.allowAdminEdit` centraliza la edición administrativa. Cada modificación crea una versión. Las firmas de terreno y oficina siguen vinculadas a las versiones que revisaron. Al editar un documento aprobado, la firma administrativa anterior permanece en los eventos y deja de ser la firma final vigente. Una devolución reinicia la ronda. Son aprobaciones internas con identidad, rol, hora y versión.
+**Política C.** El indicador `policy.allowAdminEdit` centraliza la edición administrativa. Cada modificación crea una versión. En una RDI de Terreno, Oficina Técnica puede editar tras la firma del autor de esa ronda. El historial registra quién guardó cada cambio. Solo al confirmar la firma de Oficina se genera el aviso para Administración con el asunto y el enlace de la versión firmada. Las firmas de terreno y oficina siguen vinculadas a las versiones que revisaron. Al editar un documento aprobado, la firma administrativa anterior permanece en los eventos y deja de ser la firma final vigente. Una devolución reinicia la ronda. Son aprobaciones internas con identidad, rol, hora y versión.
 
 **Vigencia.** Las citas incorporadas al documento deben coincidir con fuentes utilizadas por ese caso. Cada una identifica una revisión y página. Los descartes y los documentos sin evidencia se consultan en la investigación. Antes de firmar o emitir, el servicio contrasta cada cita con su revisión actual y repite la comprobación al confirmar bajo bloqueo de obra. Una persona responsable puede comparar, justificar la referencia anterior, corregir el respaldo cuando puede editar, devolver o cerrar. La justificación registra las revisiones vistas, la persona y el motivo. Si cambia otra vez la revisión o el contenido, se requiere una nueva decisión.
 
@@ -45,6 +45,8 @@ Las rutas se ejecutan en Node.js y entregan respuestas privadas sin caché. Las 
 | `site`, `profile` | `id` de obra o de perfil local. El selector de perfil está deshabilitado en la nube. |
 | `split` | `text` y `requestId` UUID. Un reintento idéntico devuelve los mismos `ids`. |
 | `context` | `id` de caso y observación completa en `text`. Se invalida su hallazgo anterior y se conserva el borrador aparte. |
+| `cropFinding` | Guarda el encuadre manual de una evidencia utilizada antes del borrador. Comprueba autor, intento, selección anterior, índice, revisión y página. |
+| `cropDraft` | Versiona solo el encuadre manual en una ficha editable. Conserva la cita y la lectura original. Ambas operaciones son locales y no invocan al modelo. |
 | `analyze` | `id` de caso y `crop` opcional con revisión, página desde 1 y región normalizada. La inferencia ocurre fuera de la transacción. Una respuesta tardía se descarta si el caso cambió, se cerró o se inició otro análisis. |
 | `create`, `dismiss` | Un solo `id` de caso. Crear devuelve el identificador del borrador en `focus`. Un caso con documento se cierra desde su ficha. |
 | `save` | `id` de RDI, `state`, `version` y `content`. No se aceptan fuentes inventadas o descartadas. |
