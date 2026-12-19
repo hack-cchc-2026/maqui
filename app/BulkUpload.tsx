@@ -1,9 +1,10 @@
 'use client'
 
 import { MAX_DOCUMENT_PAGES } from '../lib/document-limits'
-import { useEffect, useRef, useState } from 'react'
-import { CheckCircle2, CloudUpload, X } from 'lucide-react'
-import { classifyPdf, disciplines, documentTypes, revisionCells } from '../lib/catalog'
+import { useId, useEffect, useRef, useState } from 'react'
+import { CheckCircle2, ChevronDown, ChevronRight, CloudUpload, ListFilter, X } from 'lucide-react'
+import { disciplines, documentTypes, planCode, titleBlockCells, suggestPdf } from '../lib/catalog'
+import { displayRevision } from '../lib/revision'
 import type { Doc } from '../lib/types'
 import { scanPage } from './scan'
 import styles from './BulkUpload.module.css'
@@ -15,7 +16,7 @@ type Props = {
   done: () => void
   busyChanged: (busy: boolean) => void
 }
-const fields = ['code', 'rev', 'title', 'type', 'discipline'] as const
+const fields = ['title', 'code', 'rev', 'type', 'discipline'] as const
 const labels = {
   code: 'Código',
   rev: 'Revisión',
@@ -25,12 +26,14 @@ const labels = {
 }
 type Row = {
   file: File
-  data?: ReturnType<typeof classifyPdf>
+  data?: ReturnType<typeof suggestPdf>['data']
   error?: string
   saved?: boolean
+  manualCode?: boolean
   automaticRev?: boolean
   mismatch?: string
 }
+type UploadRow = Row & { key: number; expanded?: boolean }
 const normalize = (value: string) => value.trim().toUpperCase()
 
 async function inspect(file: File, previous?: Doc): Promise<Row> {
@@ -58,11 +61,16 @@ async function inspect(file: File, previous?: Doc): Promise<Row> {
       .catch(() => undefined)
     const pages: string[] = []
     const revisions: string[] = []
+    const codes: string[] = []
     let ocr = false
     for (let i = 1; i <= Math.min(2, pdf.numPages); i++) {
       const page = await pdf.getPage(i)
       const content = await page.getTextContent().catch(() => null)
-      if (content) revisions.push(...revisionCells(content.items))
+      if (content) {
+        const cells = titleBlockCells(content.items)
+        revisions.push(...cells.revisions)
+        codes.push(...cells.codes)
+      }
       let text =
         content?.items.map((item) => ('str' in item ? item.str + (item.hasEOL ? '\n' : ' ') : '')).join('') ??
         ''
@@ -75,25 +83,30 @@ async function inspect(file: File, previous?: Doc): Promise<Row> {
       }
       pages.push(text)
     }
-    const suggestion = classifyPdf(
+    const { data: suggestion, automaticRev } = suggestPdf(
       file.name,
       pages.join('\n'),
       typeof info?.Title === 'string' ? info.Title : undefined,
       revisions,
+      codes,
     )
     if (ocr) suggestion.reason += ' · Se usó OCR local en la primera página.'
     const mismatch =
-      previous && suggestion.code && normalize(previous.code) !== normalize(suggestion.code)
-        ? suggestion.code
-        : undefined
+      previous && suggestion.codeConflict
+        ? 'varios códigos'
+        : previous &&
+            suggestion.code &&
+            normalize(previous.code) !== normalize(suggestion.code) &&
+            normalize(previous.code) !== normalize(suggestion.sheetCode)
+          ? suggestion.code
+          : undefined
     if (previous) {
+      suggestion.sheetCode = ''
       suggestion.code = previous.code
       suggestion.title = previous.title
       suggestion.discipline = previous.discipline
       suggestion.type = previous.type
     }
-    const automaticRev = !suggestion.rev && !suggestion.revisionConflict
-    if (automaticRev) suggestion.rev = 'SR'
     return { file, data: suggestion, automaticRev, mismatch }
   } finally {
     await task.destroy()
@@ -101,8 +114,11 @@ async function inspect(file: File, previous?: Doc): Promise<Row> {
 }
 
 function review(rows: Row[], docs: Doc[]) {
-  const current = new Map(docs.filter((d) => d.current).map((d) => [normalize(d.code), d.rev]))
-  const key = (d: Pick<Doc, 'code' | 'rev'>) => JSON.stringify([normalize(d.code), normalize(d.rev)])
+  const current = new Map(
+    docs.filter((d) => d.current).map((d) => [normalize(d.code), displayRevision(d.rev)]),
+  )
+  const key = (d: Pick<Doc, 'code' | 'rev'>) =>
+    JSON.stringify([normalize(d.code), normalize(displayRevision(d.rev))])
   const known = new Set(docs.map(key))
   const seen = new Set<string>()
   return rows.map(({ data, saved, error, mismatch, automaticRev }) => {
@@ -123,7 +139,7 @@ function review(rows: Row[], docs: Doc[]) {
       return {
         issue: 'El código ya tiene una revisión vigente. Indica la nueva revisión antes de reemplazarla.',
       }
-    current.set(code, normalize(data.rev))
+    current.set(code, normalize(displayRevision(data.rev)))
     return {
       notice:
         prior && 'Nueva revisión. Reemplazará a la rev. ' + prior + ' como vigente y conservará la anterior.',
@@ -132,6 +148,7 @@ function review(rows: Row[], docs: Doc[]) {
 }
 
 export function BulkUpload({ previous, docs, upload, done, busyChanged }: Props) {
+  const id = useId()
   const input = useRef<HTMLInputElement>(null)
   const mounted = useRef(true)
   useEffect(() => {
@@ -140,11 +157,14 @@ export function BulkUpload({ previous, docs, upload, done, busyChanged }: Props)
       mounted.current = false
     }
   }, [])
-  const [rows, setRows] = useState<Row[]>([])
+  const nextKey = useRef(0)
+  const [rows, setRows] = useState<UploadRow[]>([])
   const [selectionError, setSelectionError] = useState('')
   const [drag, setDrag] = useState(false)
   const [reading, setReading] = useState('')
   const [saving, setSaving] = useState('')
+  const [batchOpen, setBatchOpen] = useState(false)
+  const batchButton = useRef<HTMLButtonElement>(null)
   const [batch, setBatch] = useState({ type: '', discipline: '', rev: '' })
   const busy = !!(saving || reading)
   const pending = rows.filter((r) => !r.saved)
@@ -164,9 +184,14 @@ export function BulkUpload({ previous, docs, upload, done, busyChanged }: Props)
         file,
         error: 'No se pudo leer. Revisa que sea un PDF válido y sin contraseña.',
       }))
-      setRows((old) => [...old, row])
+      const key = nextKey.current++
+      setRows((old) => [...old, { ...row, key }])
     }
     setReading('')
+  }
+
+  function update(row: UploadRow, changes: Partial<UploadRow>) {
+    setRows((old) => old.map((r) => (r.key === row.key ? { ...r, ...changes } : r)))
   }
 
   function apply() {
@@ -176,6 +201,8 @@ export function BulkUpload({ previous, docs, upload, done, busyChanged }: Props)
         const data = { ...row.data }
         if (batch.type.trim()) data.type = batch.type.trim()
         if (batch.discipline.trim()) data.discipline = batch.discipline.trim()
+        if (!row.manualCode && data.sheetCode && data.type === 'Plano')
+          data.code = planCode(data.discipline, data.sheetCode)
         if (batch.rev.trim() && (row.automaticRev || !data.rev.trim()) && !data.revisionConflict) {
           data.rev = batch.rev.trim()
           return { ...row, data, automaticRev: false }
@@ -183,6 +210,8 @@ export function BulkUpload({ previous, docs, upload, done, busyChanged }: Props)
         return { ...row, data }
       }),
     )
+    batchButton.current?.focus()
+    setBatchOpen(false)
     setBatch({ type: '', discipline: '', rev: '' })
   }
 
@@ -209,7 +238,7 @@ export function BulkUpload({ previous, docs, upload, done, busyChanged }: Props)
             error = (e instanceof Error && e.message) || 'No se pudo guardar el documento.'
           }
         }
-        setRows((old) => old.map((r) => (r === row ? { ...r, saved: !error, error } : r)))
+        setRows((old) => old.map((r) => (r.key === row.key ? { ...r, saved: !error, error } : r)))
       }
     } finally {
       setSaving('')
@@ -218,6 +247,7 @@ export function BulkUpload({ previous, docs, upload, done, busyChanged }: Props)
     if (!blocked.size) done()
   }
 
+  const canBatch = pending.filter((r) => r.data).length > 1
   return (
     <div className={styles.root}>
       <input
@@ -234,153 +264,240 @@ export function BulkUpload({ previous, docs, upload, done, busyChanged }: Props)
       />
       {previous && (
         <strong>
-          {previous.code} · Revisión vigente {previous.rev}
+          {previous.code} · Revisión vigente {displayRevision(previous.rev)}
         </strong>
       )}
-      {(!previous || !rows.length) && (
-        <button
-          type="button"
-          className={styles.drop}
-          data-active={drag}
-          disabled={busy}
-          onClick={() => input.current?.click()}
-          onDragOver={(e) => {
-            e.preventDefault()
-            setDrag(!busy)
-          }}
-          onDragLeave={() => setDrag(false)}
-          onDrop={(e) => {
-            e.preventDefault()
-            setDrag(false)
-            void add(Array.from(e.dataTransfer.files))
-          }}
-        >
-          <CloudUpload /> Selecciona o arrastra {previous ? 'un PDF' : 'uno o varios PDF'}
-          <small>Hasta 16 MiB y {MAX_DOCUMENT_PAGES} páginas por archivo</small>
-        </button>
-      )}
-      {selectionError && (
-        <small role="alert" className={styles.error}>
-          {selectionError}
-        </small>
-      )}
-      <small>
-        La clasificación se sugiere en este equipo. Revisa los datos antes de guardar. Los archivos solo se
-        envían al confirmar y la carga no inicia el análisis con IA.
-      </small>
-      <datalist id="bulk-type">
-        {documentTypes.map((t) => (
-          <option key={t} value={t} />
-        ))}
-      </datalist>
-      <datalist id="bulk-discipline">
-        {disciplines.map((t) => (
-          <option key={t} value={t} />
-        ))}
-      </datalist>
-      {pending.filter((r) => r.data).length > 1 && (
-        <fieldset disabled={busy} className={styles.batch}>
-          <strong>Editar en conjunto</strong>
-          {(['type', 'discipline', 'rev'] as const).map((f) => (
-            <label className="field" key={f}>
-              {f === 'rev' ? 'Revisiones sin identificar' : labels[f]}
-              <input
-                placeholder="Sin cambios"
-                maxLength={160}
-                list={f === 'rev' ? undefined : 'bulk-' + f}
-                value={batch[f]}
-                onChange={(e) => setBatch({ ...batch, [f]: e.target.value })}
-              />
-            </label>
-          ))}
+      <div className={styles.scroll} role="region" aria-label="Archivos de la carga" tabIndex={0}>
+        {(!previous || !rows.length) && (
           <button
             type="button"
-            className="secondary"
-            disabled={!Object.values(batch).some((v) => v.trim())}
-            onClick={apply}
+            className={styles.drop}
+            data-active={drag}
+            disabled={busy}
+            onClick={() => input.current?.click()}
+            onDragOver={(e) => {
+              e.preventDefault()
+              setDrag(!busy)
+            }}
+            onDragLeave={() => setDrag(false)}
+            onDrop={(e) => {
+              e.preventDefault()
+              setDrag(false)
+              void add(Array.from(e.dataTransfer.files))
+            }}
           >
-            Aplicar a pendientes
+            <CloudUpload /> Selecciona o arrastra {previous ? 'un PDF' : 'uno o varios PDF'}
+            <small>Hasta 16 MiB y {MAX_DOCUMENT_PAGES} páginas por archivo</small>
           </button>
-        </fieldset>
-      )}
-      {rows.length > 0 && (
-        <div className={styles.list}>
-          {rows.map(({ file, data, saved, error, mismatch, automaticRev }, i) => (
-            <fieldset key={i} disabled={busy} className={styles.row}>
-              <div className="bar">
-                <strong className="grow">{file.name}</strong>
-                {saved ? (
-                  <span className={styles.ok}>
-                    <CheckCircle2 /> Guardado
-                  </span>
-                ) : (
-                  <button
-                    type="button"
-                    className="icon"
-                    aria-label={'Quitar ' + file.name}
-                    onClick={() => setRows(rows.filter((_, j) => j !== i))}
-                  >
-                    <X />
-                  </button>
-                )}
-              </div>
-              {data && !saved && (
-                <>
-                  <small>
-                    {data.reason}{' '}
-                    {automaticRev && '· SR significa sin revisión identificada. Puedes cambiarla.'}
-                  </small>
-                  {mismatch && (
-                    <label className={styles.notice}>
-                      <input
-                        type="checkbox"
-                        onChange={() =>
-                          setRows(rows.map((r, j) => (i === j ? { ...r, mismatch: undefined } : r)))
-                        }
-                      />{' '}
-                      El PDF indica {mismatch}. Confirmo que pertenece a {data.code}.
-                    </label>
-                  )}
-                  <div className={styles.fields}>
-                    {fields.map((f) => (
-                      <label key={f} className="field">
-                        {labels[f]}
-                        <input
-                          maxLength={160}
-                          required
-                          name={f}
-                          readOnly={!!previous && f === 'code'}
-                          value={data[f]}
-                          list={f === 'type' || f === 'discipline' ? 'bulk-' + f : undefined}
-                          aria-invalid={!data[f].trim() || data[f].length > 160}
-                          onChange={(e) =>
-                            setRows(
-                              rows.map((r, j) =>
-                                i === j
-                                  ? {
-                                      ...r,
-                                      automaticRev: f === 'rev' ? false : r.automaticRev,
-                                      data: { ...data, [f]: e.target.value },
-                                    }
-                                  : r,
-                              ),
-                            )
-                          }
-                        />
-                      </label>
-                    ))}
-                  </div>
-                </>
-              )}
-              {checks[i].notice && <small className={styles.notice}>{checks[i].notice}</small>}
-              {(checks[i].issue || error) && (
-                <small className={styles.error}>{checks[i].issue || error}</small>
-              )}
-            </fieldset>
+        )}
+        {selectionError && (
+          <small role="alert" className={styles.error}>
+            {selectionError}
+          </small>
+        )}
+
+        <datalist id={id + 'type'}>
+          {documentTypes.map((t) => (
+            <option key={t} value={t} />
           ))}
+        </datalist>
+        <datalist id={id + 'discipline'}>
+          {disciplines.map((t) => (
+            <option key={t} value={t} />
+          ))}
+        </datalist>
+        <div className={styles.tools}>
+          <small>
+            Revisa los datos sugeridos en este equipo. Los PDF solo se envían al guardar, sin iniciar análisis
+            con IA.
+          </small>
+          {canBatch && (
+            <button
+              type="button"
+              className="link"
+              ref={batchButton}
+              aria-expanded={batchOpen}
+              aria-controls={id + 'batch'}
+              onClick={() => setBatchOpen(!batchOpen)}
+            >
+              <ListFilter aria-hidden="true" /> Editar en conjunto <ChevronDown aria-hidden="true" />
+            </button>
+          )}
         </div>
-      )}
-      <div className="bar wrap">
+        {canBatch && (
+          <fieldset
+            hidden={!batchOpen}
+            id={id + 'batch'}
+            disabled={busy}
+            className={styles.batch}
+            aria-label="Editar en conjunto"
+          >
+            {(['type', 'discipline', 'rev'] as const).map((f) => (
+              <label className="field" key={f} htmlFor={id + 'batch' + f}>
+                {f === 'rev' ? 'Revisiones sin identificar' : labels[f]}
+                <input
+                  id={id + 'batch' + f}
+                  placeholder="Sin cambios"
+                  maxLength={160}
+                  list={f === 'rev' ? undefined : id + f}
+                  value={batch[f]}
+                  onChange={(e) => setBatch({ ...batch, [f]: e.target.value })}
+                />
+              </label>
+            ))}
+            <button
+              type="button"
+              className="secondary"
+              disabled={!Object.values(batch).some((v) => v.trim())}
+              onClick={apply}
+            >
+              Aplicar a pendientes
+            </button>
+          </fieldset>
+        )}
+        {rows.length > 0 && (
+          <table className={styles.list} aria-label="Documentos seleccionados">
+            <thead>
+              <tr>
+                {fields.map((f) => (
+                  <th key={f} scope="col">
+                    {labels[f]}
+                  </th>
+                ))}
+                <th scope="col" aria-label="Acciones" />
+              </tr>
+            </thead>
+            {rows.map((row, i) => {
+              const { file, data, saved, mismatch, automaticRev } = row
+              const editable = data && !saved
+              const prefix = id + row.key + '-'
+              const error = checks[i].issue || row.error
+              const conflict = data?.codeConflict || data?.revisionConflict
+              const expanded = row.expanded ?? rows.length === 1
+              return (
+                <tbody key={row.key} data-expanded={expanded}>
+                  <tr className={styles.row}>
+                    {!editable && (
+                      <th scope="row" colSpan={5} className={styles.filename}>
+                        {data?.title || file.name}
+                      </th>
+                    )}
+                    {editable &&
+                      fields.map((f) => {
+                        const Cell = f === 'title' ? 'th' : 'td'
+                        return (
+                          <Cell key={f} scope={f === 'title' ? 'row' : undefined}>
+                            <div className={styles.cell}>
+                              {f === 'title' && (
+                                <button
+                                  className={styles.detailsButton}
+                                  type="button"
+                                  aria-label={'Detalles de ' + (data.title || file.name)}
+                                  aria-expanded={expanded}
+                                  aria-controls={prefix + 'details'}
+                                  onClick={() => update(row, { expanded: !expanded })}
+                                >
+                                  <ChevronRight aria-hidden="true" />
+                                </button>
+                              )}
+                              <label htmlFor={prefix + f}>{labels[f]}</label>
+                              <input
+                                maxLength={160}
+                                required
+                                disabled={busy}
+                                id={prefix + f}
+                                name={f}
+                                aria-describedby={[
+                                  f !== 'title' && prefix + 'title',
+                                  error && prefix + 'error',
+                                  f === 'rev' && automaticRev && prefix + 'auto',
+                                ]
+                                  .filter(Boolean)
+                                  .join(' ')}
+                                readOnly={!!previous && f === 'code'}
+                                value={data[f]}
+                                title={data[f]}
+                                list={f === 'type' || f === 'discipline' ? id + f : undefined}
+                                aria-invalid={!data[f].trim() || data[f].length > 160}
+                                onChange={(e) => {
+                                  const next = { ...data, [f]: e.target.value }
+                                  if (
+                                    (f === 'discipline' || f === 'type') &&
+                                    next.type === 'Plano' &&
+                                    next.sheetCode &&
+                                    !row.manualCode
+                                  )
+                                    next.code = planCode(next.discipline, next.sheetCode)
+                                  update(row, {
+                                    manualCode: row.manualCode || f === 'code',
+                                    automaticRev: f === 'rev' ? false : automaticRev,
+                                    data: next,
+                                  })
+                                }}
+                              />
+                            </div>
+                          </Cell>
+                        )
+                      })}
+                    <td className={styles.action}>
+                      {saved ? (
+                        <span className={styles.ok} role="img" aria-label="Guardado" title="Guardado">
+                          <CheckCircle2 aria-hidden="true" />
+                        </span>
+                      ) : (
+                        <button
+                          type="button"
+                          className="icon"
+                          aria-label={'Quitar ' + file.name}
+                          disabled={busy}
+                          onClick={() => setRows(rows.filter((r) => r.key !== row.key))}
+                        >
+                          <X aria-hidden="true" />
+                        </button>
+                      )}
+                    </td>
+                  </tr>
+                  {editable && (
+                    <tr id={prefix + 'details'} hidden={!expanded && !conflict}>
+                      <td colSpan={6} className={styles.details}>
+                        <small>
+                          {data.reason}
+                          {automaticRev && (
+                            <span id={prefix + 'auto'}> · Sin revisión identificada. Se sugiere 0.</span>
+                          )}
+                        </small>
+                      </td>
+                    </tr>
+                  )}
+                  {(mismatch || checks[i].notice || error) && (
+                    <tr>
+                      <td colSpan={6} className={styles.messages}>
+                        {mismatch && data && (
+                          <label className={styles.notice}>
+                            <input
+                              type="checkbox"
+                              disabled={busy}
+                              onChange={() => update(row, { mismatch: undefined })}
+                            />{' '}
+                            El PDF indica {mismatch}. Confirmo que pertenece a {data.code}.
+                          </label>
+                        )}
+                        {checks[i].notice && <small className={styles.notice}>{checks[i].notice}</small>}
+                        {error && (
+                          <small id={prefix + 'error'} className={styles.error}>
+                            {error}
+                          </small>
+                        )}
+                      </td>
+                    </tr>
+                  )}
+                </tbody>
+              )
+            })}
+          </table>
+        )}
+      </div>
+      <div className={styles.footer}>
         <div className="grow" role="status">
           {reading ||
             saving ||
@@ -403,7 +520,7 @@ export function BulkUpload({ previous, docs, upload, done, busyChanged }: Props)
                   <small>
                     {rows.length === 1
                       ? 'Al guardar, esta revisión quedará vigente.'
-                      : 'Se guardarán en el orden de la lista. La última revisión de cada código quedará vigente.'}
+                      : 'La última revisión de cada código en la lista quedará vigente.'}
                   </small>
                 )}
               </>

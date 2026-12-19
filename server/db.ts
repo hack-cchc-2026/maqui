@@ -5,6 +5,7 @@ import type { PGlite, Transaction } from '@electric-sql/pglite'
 import type { SupabaseClient } from '@supabase/supabase-js'
 import postgres from 'postgres'
 import { allowed, ensure, type Command } from './input'
+import { displayRevision } from '../lib/revision'
 import type { Site, Member, Doc, Account } from '../lib/types'
 
 export type Session = { userId: string; account?: Account; siteId?: string; storage?: SupabaseClient }
@@ -204,13 +205,16 @@ export async function readFileBytes({ q, site, storage }: Pick<Scope, 'q' | 'sit
 
 export async function addDocument(ctx: Pick<Scope, 'q' | 'site' | 'storage'>, doc: Doc, bytes: Uint8Array) {
   const { q, site } = ctx
-  const { id, code, rev, title, type, discipline, pages, current } = doc
-  const prior = await q('select id from rdif.revisions where site_id=$1 and code=$2 and rev=$3', [
+  const { id, code, title, type, discipline, pages, current } = doc
+  const rev = displayRevision(doc.rev)
+  const prior = await q<{ rev: string }>('select rev from rdif.revisions where site_id=$1 and code=$2', [
     site.id,
     code,
-    rev,
   ])
-  ensure(!prior.length, 'Esta revisión ya está registrada. Usa una revisión nueva.')
+  ensure(
+    !prior.some((row) => displayRevision(row.rev) === rev),
+    'Esta revisión ya está registrada. Usa una revisión nueva.',
+  )
   await storeFile(ctx, id, bytes, 'documents')
   await q('insert into rdif.documents(site_id,code) values($1,$2) on conflict do nothing', [site.id, code])
   if (current)
