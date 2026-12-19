@@ -1,3 +1,5 @@
+import { MAX_DOCUMENT_PAGES } from '../lib/document-limits'
+import { labels } from '../lib/template'
 import { z } from 'zod'
 
 export class Problem extends Error {
@@ -27,7 +29,45 @@ const unit = z.number().min(0).max(1)
 const rect = z
   .tuple([unit, unit, unit, unit])
   .refine(([x, y, w, h]) => w > 0 && h > 0 && x + w <= 1.000001 && y + h <= 1.000001)
-const region = { docId: id, page: z.number().int().min(1).max(100), rect }
+const templateBoxes = z
+  .string()
+  .max(8192)
+  .transform((value, ctx) => {
+    try {
+      return JSON.parse(value) as unknown
+    } catch {
+      ctx.addIssue({ code: 'custom', message: 'Configuración inválida' })
+      return z.NEVER
+    }
+  })
+  .pipe(
+    z
+      .array(
+        z.strictObject({
+          field: z.enum(Object.keys(labels) as [keyof typeof labels, ...(keyof typeof labels)[]]),
+          rect: rect.refine(([, , w, h]) => w >= 0.03 && h >= 0.015),
+        }),
+      )
+      .min(2)
+      .max(Object.keys(labels).length)
+      .refine((boxes) => {
+        const fields = new Set(boxes.map((b) => b.field))
+        return (
+          fields.has('subject') &&
+          fields.has('question') &&
+          fields.size === boxes.length &&
+          boxes.every(({ rect: [x, y, w, h] }, i) =>
+            boxes
+              .slice(0, i)
+              .every(
+                ({ rect: [a, b, c, d] }) =>
+                  x + w <= a + 1e-6 || a + c <= x + 1e-6 || y + h <= b + 1e-6 || b + d <= y + 1e-6,
+              ),
+          )
+        )
+      }),
+  )
+const region = { docId: id, page: z.number().int().min(1).max(MAX_DOCUMENT_PAGES), rect }
 const source = z.strictObject({
   ...region,
   rect: rect.optional(),
@@ -69,6 +109,19 @@ export const command = z.discriminatedUnion('action', [
     email: z.email(),
     password: z.string().min(10).max(128),
   }),
+  z.strictObject({
+    action: z.literal('template'),
+    ...auth,
+    previous: z.union([z.literal(''), z.uuid()]),
+    file: z
+      .file()
+      .min(5)
+      .max(16 * 1024 * 1024),
+    name: name.min(1).max(160),
+    style: z.enum(['formal', 'direct', 'technical']),
+    boxes: templateBoxes,
+  }),
+  z.strictObject({ action: z.literal('standard'), ...auth, previous: z.uuid() }),
   z.strictObject({ action: z.literal('newSite'), name: name.min(1).max(120) }),
   z.strictObject({
     action: z.literal('assignMember'),

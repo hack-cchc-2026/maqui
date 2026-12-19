@@ -8,9 +8,6 @@ import {
   CircleAlert,
   ExternalLink,
   FilePlus2,
-  FolderOpen,
-  Upload,
-  Files,
   FileText,
   GitCompareArrows,
   History,
@@ -21,8 +18,7 @@ import {
   SearchCheck,
   ShieldCheck,
 } from 'lucide-react'
-import { canUploadDocuments } from '@/lib/types'
-import type { Content, Finding, Issue, Rdi, Source, Doc, Workspace } from '@/lib/types'
+import type { Content, Finding, Issue, Rdi, Source, Workspace } from '@/lib/types'
 import {
   type Item,
   fields,
@@ -38,7 +34,6 @@ import {
   nextRole,
   task,
   clean,
-  DocIcon,
   fileUrl,
 } from './common'
 
@@ -180,6 +175,7 @@ export function Findings({
         <>
           <div className={'highlight ' + f.outcome}>
             <b>{outcomes[f.outcome]}</b>
+            {f.subject && <h3>{f.subject}</h3>}
             <p>{f.summary}</p>
           </div>
           {f.match && (
@@ -384,7 +380,8 @@ export function Editor({
       <div className="bar wrap">
         <Pill state={r.state} />
         <span className="muted">
-          v{r.version} · {r.author.name}
+          v{r.version} · {r.author.name} · Formato{' '}
+          {w.issues.find((i) => i.id === r.issueId)?.template?.name ?? 'RDI Facil'}
         </span>
         <span className="grow" />
         <button className="link" onClick={() => act('history')}>
@@ -574,6 +571,8 @@ export function proposal(issue: Issue, data: Content, f: Finding) {
     disciplines: issue.disciplines || data.disciplines,
     location: issue.location || data.location,
     text: issue.text,
+    subject:
+      !data.subject.trim() || data.subject === issue.subject ? f.subject || data.subject : data.subject,
     question: f.question || data.question,
     pending: f.pending,
     background: f.summary,
@@ -706,106 +705,6 @@ export function List({
           ))}
         </>
       )}
-    </section>
-  )
-}
-export function Docs({
-  w,
-  open,
-  upload,
-  bulk,
-}: {
-  w: Workspace
-  open: (items: Item[]) => void
-  bulk: () => void
-  upload: (d?: Doc) => void
-}) {
-  const [q, set] = useState('')
-  const [history, setHistory] = useState(false)
-  const [type, setType] = useState('')
-  const canUpload = canUploadDocuments(w.user)
-  const buttons = canUpload && (
-    <div className="bar wrap doc-buttons">
-      <button className="primary" onClick={() => upload()}>
-        <Upload />
-        Cargar documento
-      </button>
-      <button className="secondary" onClick={bulk}>
-        <Files />
-        Carga masiva
-      </button>
-    </div>
-  )
-  if (!w.docs.length) {
-    return (
-      <section className="box first-doc">
-        <span>
-          <FolderOpen />
-        </span>
-        <h2>{canUpload ? 'Carga el primer documento' : 'Aún no hay documentos'}</h2>
-        <p>
-          {canUpload
-            ? 'Agrega un plano, una especificación u otro antecedente. Registra el código y la revisión que aparecen en el documento.'
-            : 'Pide al administrador de la obra que habilite tu permiso para subir documentación.'}
-        </p>
-        {canUpload && (
-          <>
-            {buttons}
-            <small>PDF sin contraseña · Hasta 16 MiB y 100 páginas</small>
-          </>
-        )}
-      </section>
-    )
-  }
-  const docs = w.docs.filter(
-    (d) =>
-      (!type || d.type === type) &&
-      (history || d.current) &&
-      clean(Object.values(d).join(' ')).includes(clean(q)),
-  )
-  return (
-    <section className="box">
-      <div className="bar wrap">
-        <SearchBox value={q} set={set} placeholder="Buscar código, título o especialidad" />
-        <label className="bar">
-          <input type="checkbox" checked={history} onChange={(e) => setHistory(e.target.checked)} />
-          Incluir anteriores
-        </label>
-        <select aria-label="Tipo de documento" value={type} onChange={(e) => setType(e.target.value)}>
-          <option value="">Todos los tipos</option>
-          {Array.from(new Set(w.docs.map((d) => d.type)))
-            .sort()
-            .map((t) => (
-              <option key={t}>{t}</option>
-            ))}
-        </select>
-        {buttons}
-      </div>
-      {docs.map((d) => (
-        <div className="listrow" key={d.id}>
-          <button className="grow bar" onClick={() => open([docItem(d)])}>
-            <DocIcon doc={d} />
-            <span className="grow">
-              <b>
-                {d.code} · {d.title}
-              </b>
-              <small>
-                {d.type} · {d.discipline} · Rev. {d.rev} · {d.pages} pág.
-              </small>
-            </span>
-            <span className={'pill ' + (d.current ? 'issued' : '')}>
-              {d.current ? 'Vigente' : 'Reemplazada'}
-            </span>
-            <ChevronRight />
-          </button>
-          {d.current && canUpload && (
-            <button className="link" onClick={() => upload(d)}>
-              Nueva revisión
-            </button>
-          )}
-        </div>
-      ))}
-      {!docs.length && <p className="empty">No hay documentos para esta búsqueda.</p>}
     </section>
   )
 }

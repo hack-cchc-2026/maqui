@@ -1,3 +1,4 @@
+import { MAX_DOCUMENT_PAGES } from '../lib/document-limits'
 import { createCanvas } from '@napi-rs/canvas'
 import { join, sep } from 'node:path'
 import type { Rect } from '../lib/types'
@@ -48,7 +49,8 @@ export async function inspectPdf(
         throw new Error('El PDF está protegido con contraseña.')
       throw new Error('No se pudo abrir el PDF. Verifica que el archivo esté completo.')
     })
-    if (doc.numPages > 100) throw new Error('El PDF supera el límite de 100 páginas.')
+    if (doc.numPages > MAX_DOCUMENT_PAGES)
+      throw new Error(`El PDF supera el límite de ${MAX_DOCUMENT_PAGES} páginas.`)
     if (doc.numPages < page) throw new Error('La página solicitada no existe.')
     const leaf = await doc.getPage(page)
     const unit = leaf.getViewport({ scale: 1 })

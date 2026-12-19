@@ -1,6 +1,6 @@
 'use client'
 
-import { useState, useRef, useEffect, type FormEvent } from 'react'
+import { useState, useRef, useEffect } from 'react'
 import dynamic from 'next/dynamic'
 import {
   ArrowLeft,
@@ -29,13 +29,18 @@ import {
 } from 'lucide-react'
 import { roles, type Doc, type Rdi, type Workspace, type Issue, type Content, type Crop } from '@/lib/types'
 import { type Item, Modal, Avatar, task, docItem, fileUrl, Library, when, nextRole } from './common'
-import { Interview, Findings, Versions, Diff, Editor, List, Docs, proposal } from './cases'
+import { Interview, Findings, Versions, Diff, Editor, List, proposal } from './cases'
 import Building from './Building'
-import { documentTypes, disciplines } from '@/lib/catalog'
+import { Docs } from './Documents'
+import { styles as writingStyles } from '@/lib/template'
 import { Access, SiteName, Team } from './Account'
 import styles from './SiteSetup.module.css'
 import { SiteSetup, type Setup } from './SiteSetup'
 
+const TemplateEditor = dynamic(() => import('./TemplateEditor').then((m) => m.TemplateEditor), {
+  ssr: false,
+  loading: () => <p>Preparando editor…</p>,
+})
 const BulkUpload = dynamic(() => import('./BulkUpload').then((m) => m.BulkUpload), {
   ssr: false,
   loading: () => <p>Preparando la carga…</p>,
@@ -63,7 +68,8 @@ type Approval = keyof typeof labels
 type Dialog =
   | Approval
   | 'help'
-  | 'bulk'
+  | 'format'
+  | 'template'
   | 'upload'
   | 'profile'
   | 'site'
@@ -559,15 +565,6 @@ function Desk({ initial }: { initial: Workspace }) {
     documentToUpload(d)
     popup('upload')
   }
-  function beginUpload(e: FormEvent<HTMLFormElement>) {
-    e.preventDefault()
-    const form = new FormData(e.currentTarget)
-    perform(async () => {
-      await call('upload', form)
-      popup()
-      notify('Documento disponible en la obra')
-    })
-  }
   function resume(i: Issue) {
     groupIds([i.id])
     go('research', i.id)
@@ -755,6 +752,17 @@ function Desk({ initial }: { initial: Workspace }) {
               <div className="heading">
                 <h1>{title}</h1>
                 <div className="bar">
+                  {view === 'docs' && (
+                    <button
+                      className="link template-link"
+                      onClick={() => popup('format')}
+                      aria-label="Plantilla de RDI"
+                      title="Plantilla de RDI"
+                    >
+                      <FileText />
+                      <span>Plantilla de RDI</span>
+                    </button>
+                  )}
                   <button
                     className="icon"
                     title="Actualizar ficha"
@@ -913,7 +921,7 @@ function Desk({ initial }: { initial: Workspace }) {
           {(view === 'tasks' || view === 'list') && (
             <List key={view} w={w} tasks={view === 'tasks'} open={open} resume={resume} />
           )}
-          {view === 'docs' && <Docs w={w} open={show} upload={upload} bulk={() => popup('bulk')} />}
+          {view === 'docs' && <Docs key={w.site.id} w={w} open={show} upload={upload} />}
         </main>
       </div>
       {busy && (
@@ -930,16 +938,17 @@ function Desk({ initial }: { initial: Workspace }) {
       )}
       {dialog && (
         <Modal
-          wide={dialog === 'viewer' || dialog === 'bulk'}
+          wide={dialog === 'viewer' || dialog === 'upload' || dialog === 'template'}
           close={() => {
-            if (!bulkBusy) popup()
+            if (!bulkBusy && !(dialog === 'template' && busy)) popup()
           }}
           title={
             {
               ...labels,
               help: 'Guía de uso',
-              bulk: 'Carga masiva',
-              upload: doc ? 'Nueva revisión' : 'Cargar documento',
+              format: 'Plantilla de RDI',
+              template: 'Plantilla de la empresa',
+              upload: doc ? 'Nueva revisión' : 'Cargar documentos',
               profile: credentials ? 'Cambiar perfil' : 'Mi cuenta',
               site: 'Elegir obra',
               changes: 'Revisar propuesta',
@@ -1083,8 +1092,64 @@ function Desk({ initial }: { initial: Workspace }) {
               </p>
             </>
           )}
-          {dialog === 'bulk' && (
+          {dialog === 'format' && (
+            <section className="stack">
+              <div className="grow">
+                <p>
+                  {w.template
+                    ? w.template.name + ' · ' + writingStyles[w.template.style]
+                    : 'Formato de RDI Facil'}
+                </p>
+                <small>
+                  {w.template
+                    ? 'Para nuevas investigaciones. Las anteriores conservan su formato.'
+                    : 'La plantilla de empresa es opcional.'}
+                </small>
+              </div>
+              {role === 'admin' && (
+                <div className="bar wrap">
+                  {w.template && (
+                    <button
+                      className="link"
+                      disabled={busy}
+                      onClick={() => {
+                        if (
+                          window.confirm(
+                            '¿Volver al formato de RDI Facil para las próximas investigaciones? Las anteriores conservarán su plantilla.',
+                          )
+                        )
+                          perform(async () => {
+                            await call('standard', { previous: w.template!.id })
+                            notify('Formato de RDI Facil activado')
+                          })
+                      }}
+                    >
+                      Usar formato estándar
+                    </button>
+                  )}
+                  <button className="secondary" disabled={busy} onClick={() => popup('template')}>
+                    {w.template ? 'Reemplazar plantilla' : 'Subir plantilla'}
+                  </button>
+                </div>
+              )}
+            </section>
+          )}
+          {dialog === 'template' && role === 'admin' && (
+            <TemplateEditor
+              busy={busy}
+              save={(form) =>
+                perform(async () => {
+                  form.set('previous', w.template?.id ?? '')
+                  await call('template', form)
+                  popup()
+                  notify('Plantilla activa para nuevas investigaciones')
+                })
+              }
+            />
+          )}
+          {dialog === 'upload' && (
             <BulkUpload
+              previous={doc}
               docs={w.docs}
               upload={async (form) => {
                 try {
@@ -1094,47 +1159,12 @@ function Desk({ initial }: { initial: Workspace }) {
                   throw e
                 }
               }}
-              done={() => popup()}
+              done={() => {
+                popup()
+                notify(doc ? 'Nueva revisión disponible' : 'Carga completada')
+              }}
               busyChanged={setBulkBusy}
             />
-          )}
-          {dialog === 'upload' && (
-            <form className="stack" onSubmit={beginUpload}>
-              {(['code', 'rev', 'title', 'type', 'discipline'] as const).map((k, i) => (
-                <label key={k} className="field">
-                  {['Código', 'Revisión', 'Título', 'Tipo de documento', 'Especialidad'][i]}
-                  <input
-                    name={k}
-                    list={k === 'type' ? 'doc-types' : k === 'discipline' ? 'doc-specialties' : undefined}
-                    defaultValue={k === 'rev' ? '' : doc?.[k]}
-                    maxLength={160}
-                    required
-                    readOnly={!!doc && k === 'code'}
-                  />
-                </label>
-              ))}
-              <datalist id="doc-types">
-                {documentTypes.map((t) => (
-                  <option key={t} value={t} />
-                ))}
-              </datalist>
-              <datalist id="doc-specialties">
-                {disciplines.map((t) => (
-                  <option key={t} value={t} />
-                ))}
-              </datalist>
-              <label className="field">
-                PDF de hasta 16 MiB y 100 páginas
-                <input type="file" accept="application/pdf" required name="file" />
-              </label>
-              <small>
-                La nueva revisión quedará vigente y se conservarán las anteriores. Cargar el PDF no inicia el
-                análisis con IA.
-              </small>
-              <button className="primary" disabled={busy}>
-                Guardar revisión
-              </button>
-            </form>
           )}
           {(dialog === 'context' || dialog === 'place') && (
             <div className="stack">

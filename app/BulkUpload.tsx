@@ -1,13 +1,15 @@
 'use client'
 
+import { MAX_DOCUMENT_PAGES } from '../lib/document-limits'
 import { useEffect, useRef, useState } from 'react'
 import { CheckCircle2, CloudUpload, X } from 'lucide-react'
-import { classifyPdf, disciplines, documentTypes } from '../lib/catalog'
+import { classifyPdf, disciplines, documentTypes, revisionCells } from '../lib/catalog'
 import type { Doc } from '../lib/types'
 import { scanPage } from './scan'
 import styles from './BulkUpload.module.css'
 
 type Props = {
+  previous?: Doc
   docs: Doc[]
   upload: (form: FormData) => Promise<void>
   done: () => void
@@ -26,10 +28,12 @@ type Row = {
   data?: ReturnType<typeof classifyPdf>
   error?: string
   saved?: boolean
+  automaticRev?: boolean
+  mismatch?: string
 }
 const normalize = (value: string) => value.trim().toUpperCase()
 
-async function inspect(file: File): Promise<Row> {
+async function inspect(file: File, previous?: Doc): Promise<Row> {
   if (file.size > 16 * 1024 * 1024) return { file, error: 'Supera el máximo de 16 MiB.' }
   const data = new Uint8Array(await file.arrayBuffer())
   if (String.fromCharCode(...data.subarray(0, 5)) !== '%PDF-')
@@ -46,16 +50,19 @@ async function inspect(file: File): Promise<Row> {
   })
   try {
     const pdf = await task.promise
-    if (pdf.numPages > 100) return { file, error: 'Supera el máximo de 100 páginas.' }
+    if (pdf.numPages > MAX_DOCUMENT_PAGES)
+      return { file, error: `Supera el máximo de ${MAX_DOCUMENT_PAGES} páginas.` }
     const info = await pdf
       .getMetadata()
       .then((m) => m.info as { Title?: unknown })
       .catch(() => undefined)
     const pages: string[] = []
+    const revisions: string[] = []
     let ocr = false
     for (let i = 1; i <= Math.min(2, pdf.numPages); i++) {
       const page = await pdf.getPage(i)
       const content = await page.getTextContent().catch(() => null)
+      if (content) revisions.push(...revisionCells(content.items))
       let text =
         content?.items.map((item) => ('str' in item ? item.str + (item.hasEOL ? '\n' : ' ') : '')).join('') ??
         ''
@@ -72,9 +79,22 @@ async function inspect(file: File): Promise<Row> {
       file.name,
       pages.join('\n'),
       typeof info?.Title === 'string' ? info.Title : undefined,
+      revisions,
     )
     if (ocr) suggestion.reason += ' · Se usó OCR local en la primera página.'
-    return { file, data: suggestion }
+    const mismatch =
+      previous && suggestion.code && normalize(previous.code) !== normalize(suggestion.code)
+        ? suggestion.code
+        : undefined
+    if (previous) {
+      suggestion.code = previous.code
+      suggestion.title = previous.title
+      suggestion.discipline = previous.discipline
+      suggestion.type = previous.type
+    }
+    const automaticRev = !suggestion.rev && !suggestion.revisionConflict
+    if (automaticRev) suggestion.rev = 'SR'
+    return { file, data: suggestion, automaticRev, mismatch }
   } finally {
     await task.destroy()
   }
@@ -85,9 +105,10 @@ function review(rows: Row[], docs: Doc[]) {
   const key = (d: Pick<Doc, 'code' | 'rev'>) => JSON.stringify([normalize(d.code), normalize(d.rev)])
   const known = new Set(docs.map(key))
   const seen = new Set<string>()
-  return rows.map(({ data, saved, error }) => {
+  return rows.map(({ data, saved, error, mismatch, automaticRev }) => {
     if (saved) return {}
     if (!data) return { issue: error }
+    if (mismatch) return { issue: 'Confirma el código del archivo o quítalo de la carga.' }
     const missing = fields.filter((f) => !data[f].trim())
     if (missing.length)
       return { issue: 'Completa ' + missing.map((f) => labels[f].toLowerCase()).join(', ') + '.' }
@@ -98,6 +119,10 @@ function review(rows: Row[], docs: Doc[]) {
     seen.add(key(data))
     const code = normalize(data.code)
     const prior = current.get(code)
+    if (prior && automaticRev)
+      return {
+        issue: 'El código ya tiene una revisión vigente. Indica la nueva revisión antes de reemplazarla.',
+      }
     current.set(code, normalize(data.rev))
     return {
       notice:
@@ -106,7 +131,7 @@ function review(rows: Row[], docs: Doc[]) {
   })
 }
 
-export function BulkUpload({ docs, upload, done, busyChanged }: Props) {
+export function BulkUpload({ previous, docs, upload, done, busyChanged }: Props) {
   const input = useRef<HTMLInputElement>(null)
   const mounted = useRef(true)
   useEffect(() => {
@@ -116,6 +141,7 @@ export function BulkUpload({ docs, upload, done, busyChanged }: Props) {
     }
   }, [])
   const [rows, setRows] = useState<Row[]>([])
+  const [selectionError, setSelectionError] = useState('')
   const [drag, setDrag] = useState(false)
   const [reading, setReading] = useState('')
   const [saving, setSaving] = useState('')
@@ -129,10 +155,12 @@ export function BulkUpload({ docs, upload, done, busyChanged }: Props) {
 
   async function add(files: File[]) {
     if (busy) return
+    if (previous && files.length !== 1) return setSelectionError('Selecciona un solo PDF para esta revisión.')
+    setSelectionError('')
     for (const [i, file] of files.entries()) {
       if (!mounted.current) return
       setReading('Leyendo ' + (i + 1) + ' de ' + files.length + ' · ' + file.name)
-      const row = await inspect(file).catch(() => ({
+      const row = await inspect(file, previous).catch(() => ({
         file,
         error: 'No se pudo leer. Revisa que sea un PDF válido y sin contraseña.',
       }))
@@ -148,7 +176,10 @@ export function BulkUpload({ docs, upload, done, busyChanged }: Props) {
         const data = { ...row.data }
         if (batch.type.trim()) data.type = batch.type.trim()
         if (batch.discipline.trim()) data.discipline = batch.discipline.trim()
-        if (!data.rev.trim()) data.rev = batch.rev.trim()
+        if (batch.rev.trim() && (row.automaticRev || !data.rev.trim()) && !data.revisionConflict) {
+          data.rev = batch.rev.trim()
+          return { ...row, data, automaticRev: false }
+        }
         return { ...row, data }
       }),
     )
@@ -193,7 +224,7 @@ export function BulkUpload({ docs, upload, done, busyChanged }: Props) {
         hidden
         ref={input}
         type="file"
-        multiple
+        multiple={!previous}
         accept="application/pdf,.pdf"
         onChange={(e) => {
           const files = Array.from(e.target.files ?? [])
@@ -201,26 +232,38 @@ export function BulkUpload({ docs, upload, done, busyChanged }: Props) {
           void add(files)
         }}
       />
-      <button
-        type="button"
-        className={styles.drop}
-        data-active={drag}
-        disabled={busy}
-        onClick={() => input.current?.click()}
-        onDragOver={(e) => {
-          e.preventDefault()
-          setDrag(!busy)
-        }}
-        onDragLeave={() => setDrag(false)}
-        onDrop={(e) => {
-          e.preventDefault()
-          setDrag(false)
-          void add(Array.from(e.dataTransfer.files))
-        }}
-      >
-        <CloudUpload /> Selecciona o arrastra tus PDF aquí
-        <small>Hasta 16 MiB y 100 páginas por archivo</small>
-      </button>
+      {previous && (
+        <strong>
+          {previous.code} · Revisión vigente {previous.rev}
+        </strong>
+      )}
+      {(!previous || !rows.length) && (
+        <button
+          type="button"
+          className={styles.drop}
+          data-active={drag}
+          disabled={busy}
+          onClick={() => input.current?.click()}
+          onDragOver={(e) => {
+            e.preventDefault()
+            setDrag(!busy)
+          }}
+          onDragLeave={() => setDrag(false)}
+          onDrop={(e) => {
+            e.preventDefault()
+            setDrag(false)
+            void add(Array.from(e.dataTransfer.files))
+          }}
+        >
+          <CloudUpload /> Selecciona o arrastra {previous ? 'un PDF' : 'uno o varios PDF'}
+          <small>Hasta 16 MiB y {MAX_DOCUMENT_PAGES} páginas por archivo</small>
+        </button>
+      )}
+      {selectionError && (
+        <small role="alert" className={styles.error}>
+          {selectionError}
+        </small>
+      )}
       <small>
         La clasificación se sugiere en este equipo. Revisa los datos antes de guardar. Los archivos solo se
         envían al confirmar y la carga no inicia el análisis con IA.
@@ -240,7 +283,7 @@ export function BulkUpload({ docs, upload, done, busyChanged }: Props) {
           <strong>Editar en conjunto</strong>
           {(['type', 'discipline', 'rev'] as const).map((f) => (
             <label className="field" key={f}>
-              {f === 'rev' ? 'Revisiones vacías' : labels[f]}
+              {f === 'rev' ? 'Revisiones sin identificar' : labels[f]}
               <input
                 placeholder="Sin cambios"
                 maxLength={160}
@@ -262,7 +305,7 @@ export function BulkUpload({ docs, upload, done, busyChanged }: Props) {
       )}
       {rows.length > 0 && (
         <div className={styles.list}>
-          {rows.map(({ file, data, saved, error }, i) => (
+          {rows.map(({ file, data, saved, error, mismatch, automaticRev }, i) => (
             <fieldset key={i} disabled={busy} className={styles.row}>
               <div className="bar">
                 <strong className="grow">{file.name}</strong>
@@ -283,7 +326,21 @@ export function BulkUpload({ docs, upload, done, busyChanged }: Props) {
               </div>
               {data && !saved && (
                 <>
-                  <small>{data.reason}</small>
+                  <small>
+                    {data.reason}{' '}
+                    {automaticRev && '· SR significa sin revisión identificada. Puedes cambiarla.'}
+                  </small>
+                  {mismatch && (
+                    <label className={styles.notice}>
+                      <input
+                        type="checkbox"
+                        onChange={() =>
+                          setRows(rows.map((r, j) => (i === j ? { ...r, mismatch: undefined } : r)))
+                        }
+                      />{' '}
+                      El PDF indica {mismatch}. Confirmo que pertenece a {data.code}.
+                    </label>
+                  )}
                   <div className={styles.fields}>
                     {fields.map((f) => (
                       <label key={f} className="field">
@@ -291,13 +348,21 @@ export function BulkUpload({ docs, upload, done, busyChanged }: Props) {
                         <input
                           maxLength={160}
                           required
+                          name={f}
+                          readOnly={!!previous && f === 'code'}
                           value={data[f]}
                           list={f === 'type' || f === 'discipline' ? 'bulk-' + f : undefined}
                           aria-invalid={!data[f].trim() || data[f].length > 160}
                           onChange={(e) =>
                             setRows(
                               rows.map((r, j) =>
-                                i === j ? { ...r, data: { ...data, [f]: e.target.value } } : r,
+                                i === j
+                                  ? {
+                                      ...r,
+                                      automaticRev: f === 'rev' ? false : r.automaticRev,
+                                      data: { ...data, [f]: e.target.value },
+                                    }
+                                  : r,
                               ),
                             )
                           }
@@ -322,7 +387,11 @@ export function BulkUpload({ docs, upload, done, busyChanged }: Props) {
             (rows.length > 0 && (
               <>
                 <strong>
-                  {saved} de {rows.length} guardados
+                  {rows.length === 1
+                    ? issues
+                      ? 'Revisa los datos'
+                      : '1 documento listo'
+                    : saved + ' de ' + rows.length + ' guardados'}
                 </strong>
                 {issues > 0 ? (
                   <small className={styles.error}>
@@ -332,7 +401,9 @@ export function BulkUpload({ docs, upload, done, busyChanged }: Props) {
                   <small className={styles.error}>Quedaron pendientes por error ({failed}).</small>
                 ) : (
                   <small>
-                    Se guardarán en el orden de la lista. La última revisión de cada código quedará vigente.
+                    {rows.length === 1
+                      ? 'Al guardar, esta revisión quedará vigente.'
+                      : 'Se guardarán en el orden de la lista. La última revisión de cada código quedará vigente.'}
                   </small>
                 )}
               </>
@@ -345,9 +416,11 @@ export function BulkUpload({ docs, upload, done, busyChanged }: Props) {
             disabled={busy || issues > 0}
             onClick={pending.length ? save : done}
           >
-            {pending.length
-              ? (failed ? 'Reintentar pendientes' : 'Guardar') + ' (' + pending.length + ')'
-              : 'Listo'}
+            {previous && pending.length
+              ? 'Guardar revisión'
+              : pending.length
+                ? (failed ? 'Reintentar pendientes' : 'Guardar') + ' (' + pending.length + ')'
+                : 'Listo'}
           </button>
         )}
       </div>

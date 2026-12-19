@@ -67,15 +67,20 @@ try {
   assert.deepEqual(created.docs, [])
   assert.equal(created.user.name, 'Coordinación de obra')
   assert(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth))
-  await click('Cargar documento')
-  for (const [key, value] of Object.entries(metadata))
-    await page.locator('dialog input[name=' + key + ']').fill(value)
+  await click('Cargar documentos')
   await page.locator('dialog input[type=file]').setInputFiles({
-    name: 'taller.pdf',
+    name: 'TAL-01 Plano de arquitectura.pdf',
     mimeType: 'application/pdf',
     buffer,
   })
-  await click('Guardar revisión')
+  assert.equal(await page.locator('dialog input[name=code]').inputValue(), 'TAL-01')
+  assert.equal(await page.locator('dialog input[name=rev]').inputValue(), 'SR')
+  assert.equal(await page.locator('dialog input[name=type]').inputValue(), 'Plano')
+  assert.equal(await page.locator('dialog input[name=discipline]').inputValue(), 'Arquitectura')
+  assert.equal((await work()).docs.length, 0)
+  for (const [key, value] of Object.entries(metadata))
+    await page.locator('dialog input[name=' + key + ']').fill(value)
+  await click('Guardar (1)')
   await page.locator('dialog').waitFor({ state: 'hidden' })
   await page.locator('.listrow').filter({ hasText: metadata.title }).waitFor()
   const saved = await workspace()

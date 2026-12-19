@@ -1,3 +1,4 @@
+import { MAX_DOCUMENT_PAGES } from '../lib/document-limits'
 import { canUploadDocuments } from '../lib/types'
 import { isDeepStrictEqual } from 'node:util'
 import type { Issue, Workspace, Rdi, Crop } from '../lib/types'
@@ -7,7 +8,8 @@ import { workspace, persist, insertTopic, documents } from './repository'
 import { advance, alerts, draft, responsible } from './workflow'
 import { analyze, split } from './analysis'
 import { conflicts, place, kind, openingCode } from './topics'
-import { inspectPdf, renderRdi } from './pdf'
+import { activeTemplate, changeTemplate, renderForSite } from './templates'
+import { inspectPdf } from './pdf'
 
 export type ResponseData = Workspace & { focus?: string; ids?: string[] }
 const oneCase = 'Delimita una sola problemática por RDI antes de continuar.'
@@ -42,9 +44,17 @@ async function separate(ctx: Scope, text: string, requestId: string) {
     'Ingresa entre una y veinte observaciones por investigación.',
     422,
   )
+  const template = await activeTemplate(ctx)
   const ids: string[] = []
   for (const [i, topic] of topics.entries()) {
-    ids.push((await insertTopic(q, site.id, user.id, requestId, i, text, topic)).id)
+    ids.push(
+      (
+        await insertTopic(q, site.id, user.id, requestId, i, text, {
+          ...topic,
+          ...(template ? { template } : {}),
+        })
+      ).id,
+    )
   }
   return ids
 }
@@ -168,7 +178,7 @@ async function transition(ctx: Scope, w: Workspace, input: Extract<Command, { ve
   let pdfId: string | undefined
   if (next.state === 'issued') {
     try {
-      const bytes = await renderRdi(next, site)
+      const bytes = await renderForSite(ctx, next, issue.template)
       ensure(
         bytes.length > 100 && Buffer.from(bytes.subarray(0, 5)).toString() === '%PDF-',
         'El PDF generado no es válido.',
@@ -213,6 +223,10 @@ export async function execute(
     const { q, site, user } = ctx
     const extra: { ids?: string[]; focus?: string } = {}
     switch (input.action) {
+      case 'template':
+      case 'standard':
+        await changeTemplate(ctx, input)
+        break
       case 'split':
         extra.ids = await separate(ctx, input.text, input.requestId)
         break
@@ -223,7 +237,7 @@ export async function execute(
         ensure(Buffer.from(bytes.subarray(0, 5)).toString() === '%PDF-', 'El archivo debe ser un PDF.', 422)
         const info = await inspectPdf(bytes, 1).catch(() => {
           throw new Problem(
-            'No se pudo leer el PDF. Revisa que no tenga contraseña y tenga hasta 100 páginas.',
+            `No se pudo leer el PDF. Revisa que no tenga contraseña y tenga hasta ${MAX_DOCUMENT_PAGES} páginas.`,
             422,
           )
         })
@@ -261,7 +275,11 @@ export async function execute(
           await q(
             `update rdif.issues set topic=$3::text::jsonb,finding=null,research_id=null
             where site_id=$1 and id=$2`,
-            [site.id, input.id, JSON.stringify({ ...topics[0], context: input.text })],
+            [
+              site.id,
+              input.id,
+              JSON.stringify({ ...topics[0], template: issue.template, context: input.text }),
+            ],
           )
         }
         break
@@ -285,9 +303,13 @@ export async function download(session: Session, kind: 'doc' | 'rdi' | 'preview'
       ensure(d, 'No se encontró esta revisión.', 404)
       return { name: d.code + '-' + d.rev, bytes: await readFileBytes(ctx, id) }
     }
-    const r = record(await workspace(ctx), id)
+    const w = await workspace(ctx)
+    const r = record(w, id)
     if (kind === 'preview' && r.state !== 'issued')
-      return { name: 'Vista-previa', bytes: await renderRdi(r, site) }
+      return {
+        name: 'Vista-previa',
+        bytes: await renderForSite(ctx, r, w.issues.find((i) => i.id === r.issueId)?.template),
+      }
     const [f] = await q<{ pdf_id: string }>(
       "select pdf_id from rdif.rdis where site_id=$1 and id=$2 and state='issued'",
       [site.id, id],

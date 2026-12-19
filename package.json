@@ -19,6 +19,8 @@
     "test": "tsx --test tests/*.test.ts",
     "lint": "eslint .",
     "typecheck": "tsc --noEmit",
+    "e2e:template": "node scripts/e2e-template.mjs",
+    "e2e:documents": "node scripts/e2e-documents.mjs",
     "e2e:team": "node scripts/e2e-team.mjs",
     "e2e:limits": "node scripts/e2e-limits.mjs",
     "e2e:bulk": "node scripts/e2e-bulk.mjs",

@@ -53,6 +53,8 @@ async function initLocal() {
     }
     if (accounts())
       await db.exec(await readFile(join(process.cwd(), 'migrations', '003_local_accounts.sql'), 'utf8'))
+    await db.exec(await readFile(join(process.cwd(), 'migrations', '004_templates.sql'), 'utf8'))
+    await db.exec(await readFile(join(process.cwd(), 'migrations', '005_document_pages.sql'), 'utf8'))
     return db
   } catch (e) {
     await db.close()

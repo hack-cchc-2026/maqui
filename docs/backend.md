@@ -49,7 +49,7 @@ Las rutas se ejecutan en Node.js y entregan respuestas privadas sin caché. Las 
 | `create`, `dismiss` | Un solo `id` de caso. Crear devuelve el identificador del borrador en `focus`. Un caso con documento se cierra desde su ficha. |
 | `save` | `id` de RDI, `state`, `version` y `content`. No se aceptan fuentes inventadas o descartadas. |
 | `sign`, `issue`, `return`, `close`, `justify` | `id` de RDI, `state`, `version`. Devolver, cerrar y justificar requieren `reason`. Justificar requiere además `currentIds`. |
-| `upload` | Formulario multipart con `file`, `code`, `rev`, `title`, `type` y `discipline`. Máximo 16 MiB y 100 páginas. Administración y los miembros con permiso de carga pueden agregar revisiones, con conservación de las anteriores. |
+| `upload` | Formulario multipart con `file`, `code`, `rev`, `title`, `type` y `discipline`. Máximo 16 MiB y 500 páginas. Administración y los miembros con permiso de carga pueden agregar revisiones, con conservación de las anteriores. |
 
 ## Verificación y límites
 

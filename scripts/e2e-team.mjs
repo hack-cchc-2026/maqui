@@ -99,7 +99,7 @@ try {
   await btn(q, 'Documentación').click()
   await q.getByText('Aún no hay documentos').waitFor()
   assert.equal(await q.getByRole('button', { name: 'Equipo' }).count(), 0)
-  assert.equal(await q.getByRole('button', { name: 'Carga masiva' }).count(), 0)
+  assert.equal(await q.getByRole('button', { name: 'Cargar documentos' }).count(), 0)
   const r = await login('cata')
   await r.getByText('Acceso pendiente').waitFor()
   assert.equal(await r.locator('input[name=name]').count(), 0)
@@ -113,7 +113,7 @@ try {
   assert.equal(response.status(), 200)
   await p.locator('input[aria-label="Subir documentación · bea"]:checked').waitFor()
   await btn(q, 'Actualizar').click()
-  await btn(q, 'Carga masiva').click()
+  await btn(q, 'Cargar documentos').click()
   await q.getByText(/Selecciona o arrastra/).waitFor()
   console.log('Primer acceso, alta pendiente, permisos, espera y carga autorizada verificados.')
 } finally {

@@ -48,7 +48,9 @@ npm run lint
 npm test
 ```
 
-Usa `npm run e2e:team` para comprobar el primer ingreso y los permisos con un proveedor de prueba local, y `npm run e2e:bulk` para probar la carga masiva y el OCR sin conexión. Después de compilar, `npm run e2e:empty` verifica el alta de la obra, la carga de un PDF y su persistencia tras reiniciar. Las pruebas `npm run e2e` y `npm run e2e:revision` activan ejemplos en bases temporales aisladas. Ninguna de las tres usa la obra local. Las variantes con Luna o Supabase requieren autorización para acceder a servicios externos. Si necesitas el perfil compartido, revisa la [configuración de Supabase](docs/cloud.md).
+Después de compilar, `npm run e2e:documents` verifica las carpetas, la comparación de revisiones, las miniaturas y la descarga. El comando `npm run e2e:template` prueba el editor de plantillas, los permisos y la vuelta al formato estándar con un PDF generado en una obra temporal. PGlite aplica las migraciones 004 y 005 al arrancar. En PostgreSQL compartido, aplica en orden la [migración de plantillas](migrations/004_templates.sql) y la [ampliación a 500 páginas](migrations/005_document_pages.sql) antes de actualizar la aplicación.
+
+Usa `npm run e2e:team` para comprobar el primer ingreso y los permisos con un proveedor de prueba local, y `npm run e2e:bulk` para probar la carga de uno o varios PDF y el OCR sin conexión. Después de compilar, `npm run e2e:empty` verifica el alta de la obra, la carga de un PDF y su persistencia tras reiniciar. Las pruebas `npm run e2e` y `npm run e2e:revision` activan ejemplos en bases temporales aisladas. Ninguna de las tres usa la obra local. Las variantes con Luna o Supabase requieren autorización para acceder a servicios externos. Si necesitas el perfil compartido, revisa la [configuración de Supabase](docs/cloud.md).
 
 ## Diagnóstico del registro
 
@@ -64,3 +66,7 @@ La instancia con cuentas escucha en la interfaz local. El servicio de usuario `m
 - Antes de recompilar detén ambos servicios. Tras compilar comprueba primero la aplicación local y luego el túnel. Nunca conectes este túnel a un perfil de ensayo.
 - La configuración remota exige `RDIF_ACCESS_HOST`, `RDIF_ACCESS_TEAM` y `RDIF_ACCESS_AUD` en el proceso del servidor. Mantén el token del conector fuera del repositorio. El servidor valida la firma, el emisor, el destinatario y la vigencia de la identidad y compara el correo con la sesión de Supabase.
 - Para dar acceso remoto a otra persona, registra su correo en Equipo y en la lista de correos permitidos de la política de Cloudflare Access. La lista de Cloudflare es independiente. Al retirar a alguien, quita también su correo de Access y revoca sus sesiones. El permiso de carga se sigue gestionando por obra.
+
+## Redacción de RDI con Luna
+
+Mantén [la guía de redacción](skills/rdi-obra/SKILL.md) junto a la aplicación y comprueba su inclusión en la compilación de la ruta `/api/work`. Consulta [el flujo del agente](docs/agente.md) y ejecuta `npm test` para verificar el contrato de la herramienta de borrador. No incorpores los formularios de referencia, sus datos personales ni sus respuestas técnicas a los ejemplos públicos.

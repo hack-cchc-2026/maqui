@@ -1,6 +1,6 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { classifyPdf, disciplines, documentTypes } from '../lib/catalog'
+import { classifyPdf, disciplines, documentTypes, revisionCells } from '../lib/catalog'
 
 test('Reconoce planos vectoriales sin capa de texto de la obra de ejemplo', () => {
   const doc = classifyPdf('A-103-05.pdf', '')
@@ -71,4 +71,63 @@ test('Las referencias en el cuerpo no sustituyen el identificador del documento'
   assert.equal(doc.type, 'Informe')
   assert.equal(classifyPdf('NCh170.Of.1985.pdf', '').code, 'NCH170.OF.1985')
   assert.equal(classifyPdf('A_103_05.pdf', '').rev, '05')
+})
+
+test('No toma abreviaturas de instalaciones, fechas ni la línea siguiente como revisión', () => {
+  for (const text of [
+    'REVISIÓN \nD.O.M.\nREVISOR',
+    'REVISIÓN D.O.M.',
+    'RH Termo eléctrico',
+    'Rp Revestimiento de piso Rc',
+    'Cartón Rh: 12,5mm',
+    'R 12 mm',
+    'Rev. 08/11/2025',
+    'Versión 2.4',
+  ]) {
+    assert.equal(classifyPdf('Plano.pdf', text).rev, '', text)
+  }
+  for (const [file, rev] of [
+    ['A-103_R02.pdf', '02'],
+    ['EETT Rev.B.pdf', 'B'],
+    ['plano revision 01.pdf', '01'],
+    ['plano versión A2.pdf', 'A2'],
+  ]) {
+    assert.equal(classifyPdf(file, 'RH').rev, rev)
+  }
+})
+
+test('Una revisión en el rótulo respeta la geometría y los conflictos requieren confirmación', () => {
+  const run = (str: string, x: number, y: number) => ({
+    str,
+    transform: [10, 0, 0, 10, x, y],
+    width: 44,
+    height: 10,
+  })
+  const items = [run('REVISIÓN', 578, -469), run('D.O.M.', 631, -440), run('02', 750, -469)]
+  assert.deepEqual(revisionCells(items), [])
+  const cells = revisionCells([...items, run('01', 631, -468)])
+  assert.deepEqual(cells, ['01'])
+  const result = classifyPdf('plano.pdf', 'REVISIÓN\nD.O.M.\n01', undefined, cells)
+  assert.equal(result.rev, '01')
+  const conflict = classifyPdf('A-103-05.pdf', '', undefined, cells)
+  assert.equal(conflict.rev, '')
+  assert.equal(conflict.revisionConflict, true)
+  assert.equal(classifyPdf('A-103-05.pdf', 'Rev. 05').rev, '05')
+})
+
+test('El índice de las especificaciones y las citas de las bases no desplazan la identificación del archivo', () => {
+  const spec = classifyPdf(
+    'EETT-01 Especificaciones técnicas completas.pdf',
+    'Contenido: terminaciones, electricidad, agua potable.',
+  )
+  assert.equal(spec.code, 'EETT-01')
+  assert.equal(spec.type, 'Especificaciones técnicas')
+  assert.equal(spec.discipline, 'General')
+  const bases = classifyPdf(
+    'BA-01 Bases administrativas.pdf',
+    'Se adjuntan especificaciones técnicas de arquitectura.',
+  )
+  assert.equal(bases.type, 'Bases administrativas')
+  assert.equal(bases.discipline, 'General')
+  assert.equal(classifyPdf('Plano.pdf', '', 'C:\\Trabajo\\Original.pdf').title, 'Plano')
 })

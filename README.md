@@ -26,7 +26,7 @@ Durante el MVP, el equipo puede acceder a esta misma instalación mediante Cloud
 2. La primera cuenta que inicia sesión con correo verificado queda como administradora de la instalación. Solo esa cuenta crea obras. Regístrala antes de dar acceso al equipo.
 3. En **Equipo**, asigna por correo el cargo de oficina técnica o terreno y marca **Subir documentación** según corresponda. Si la persona aún no ha entrado, quedará pendiente hasta su primer ingreso con ese correo confirmado. Comunícale el acceso directamente. La aplicación no envía invitaciones ni comparte contraseñas.
 4. Para cambiar permisos o quitar el acceso, abre **Equipo** en la obra correspondiente. Si la otra persona ya tenía abierta la aplicación, puede pulsar **Actualizar** para ver sus nuevas opciones. El servidor comprueba el permiso al guardar cada archivo.
-5. En **Documentación**, elige **Cargar documento** o [Carga masiva](docs/pdf.md#carga-masiva). Verifica el tipo, la especialidad, el título, el código y la revisión antes de guardar. Cada PDF admite hasta 16 MiB y 100 páginas. Al investigar o crear borradores, Luna puede recibir texto e imágenes. Usa material autorizado.
+5. En **Documentación**, elige [Cargar documentos](docs/pdf.md#cargar-documentos) para uno o varios archivos. Verifica el tipo, la especialidad, el título, el código y la revisión antes de guardar. Cada PDF admite hasta 16 MiB y 500 páginas. Al investigar o crear borradores, Luna puede recibir texto e imágenes. Usa material autorizado.
 
 | Cargo | Responsabilidades |
 | --- | --- |
@@ -41,6 +41,10 @@ Supabase Auth comprueba la identidad. Las obras, los permisos, el historial y lo
 El agente estudia una observación concreta. Puede abrir hasta diez vistas por intento. Una página completa y un recorte de la misma página cuentan como dos vistas. Si aparece **Investigación incompleta**, consulta la actividad y usa **Aportar contexto** para indicar el código, la página y el sector. La observación se conserva. Antes de firmar, contrasta las referencias con las láminas originales.
 
 Consulta los [límites y las opciones de recuperación](docs/agente.md#límites-y-recuperación).
+
+## Formato de la RDI
+
+Administración puede configurar una [plantilla de empresa](docs/pdf.md#plantilla-de-empresa) en **Documentación** para adaptar la portada y la redacción de cada obra. Si omites este paso, se usa el formato de RDI Facil.
 
 ## Documentación técnica
 

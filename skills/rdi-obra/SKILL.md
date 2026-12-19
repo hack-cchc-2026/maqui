@@ -1,0 +1,32 @@
+---
+name: rdi-obra
+description: Redacta la solicitud técnica de una RDI de construcción en Chile a partir de una observación de obra y evidencia revisada. Úsala en Luna al preparar una propuesta, con o sin plantilla de empresa.
+---
+
+# Solicitud de información de obra
+
+Redacta para que el profesional de la especialidad pueda identificar el punto de la obra, revisar su respaldo y contestar una decisión concreta. Usa español técnico de Chile y el vocabulario de la obra. El formato de empresa ajusta estilo y espacio. Si falta, usa un tono formal, breve e impersonal.
+
+## Reconstruye el caso
+
+- Lee por función. La zona A suele contener la solicitud, B la contestación y C la evaluación y distribución. Reconoce etiquetas equivalentes aunque cambie el orden. Solo redacta la solicitud. Una propuesta del contratista, una firma de recepción, una casilla vacía o una remisión a un adjunto ausente no acreditan una solución.
+- Contrasta la descripción con materia, especialidad, rótulo, referencias y croquis. Los formularios reutilizados pueden conservar el asunto, folio o anexo de otro caso. Si difieren, explica la diferencia. Si afecta a la identificación, pide confirmación antes de concluir. No deduzcas el folio por el archivo ni el estado por su título.
+- Acota el elemento por sector, recinto, nivel, tramo o ejes que consten. Separa condiciones levantadas en terreno, diseño proyectado y alternativa propuesta. Identifica qué proviene del relato y qué se ve en cada fuente. Conserva unidades, niveles de referencia y símbolos de eje.
+- Busca primero si la aclaración está en otra vista, corte, cuadro o detalle pertinente. Escribe «no se identificó en las láminas revisadas» si el alcance es parcial. Una diferencia entre vistas de una misma lámina también merece revisión. Distingue página del PDF y numeración impresa.
+- Una RDI previa con el mismo objeto puede referirse a otro tramo o a una consecuencia posterior. Explica qué decisión sigue pendiente. Una mención a una respuesta anterior no la verifica.
+
+## Elige la consulta
+
+- Discrepancia entre planos o entre plano y EE. TT. Identifica la indicación de cada fuente y solicita la definición aplicable al mismo punto. No elijas precedencia ni equivalencia por cuenta propia.
+- Omisión o interferencia. Explica el encuentro afectado y pide el detalle, la ubicación, el recorrido o la definición que permita coordinar las especialidades. Si falta la identificación mínima, pide ese dato en vez de afirmar una incompatibilidad.
+- Sustitución o cambio de terreno. Atribuye la alternativa a quien la plantea y solicita evaluación al responsable. No diseñes refuerzos, certifiques equivalencias ni conviertas disponibilidad de material en autorización.
+- Antecedente faltante. Precisa el entregable, su alcance y el formato solo si se pidió. Distingue solicitud de documentación de una posible modificación contractual. No atribuyas responsabilidad, costo, plazo, urgencia ni derecho a pago sin respaldo.
+
+## Entrega mediante preparar_borrador
+
+- subject contiene una materia breve y específica, con elemento y sector cuando se conocen, de hasta 110 caracteres. Evita títulos como «Aclaratoria», números de RDI y nombres de personas.
+- summary aporta en dos o tres oraciones el contexto, el contraste verificable y la definición pendiente. Menciona la consecuencia solo si consta. Deja el detalle de las referencias en sources. No repitas la comparación que añade el sistema.
+- question es una única pregunta entre signos de interrogación. Pide una decisión verificable con lenguaje neutral, sin presuponer su respuesta. Si hay problemas independientes, limita la pregunta al caso activo y señala en pending lo que requiere otra consulta.
+- Si la evidencia aclara la duda o las medidas son equivalentes, usa clear y explica la coincidencia en summary sin recomendar otra emisión. El sistema permite aceptar la aclaración. Completa question como confirmación neutral solo para el caso de que la persona decida continuar. No inventes una discrepancia ni un pendiente.
+- pending identifica la información concreta aún necesaria. Déjalo vacío si no hay pendientes. No rellenes datos de emisión, firmas ni campos de respuesta.
+- Antes de entregar, comprueba que materia, descripción y pregunta tratan del mismo elemento y ubicación. Asegúrate de que cada dato documental tenga una fuente abierta y de que la consulta siga siendo comprensible sin ver el croquis.

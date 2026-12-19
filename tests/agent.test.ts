@@ -28,6 +28,10 @@ test('SDK Responses con doble local · claves opacas, página visual y rechazo d
   let corrected = false
   const double: typeof fetch = async (_url, opts) => {
     const body = JSON.parse(opts?.body as string)
+    assert.match(body.instructions, /Solicitud de información de obra/)
+    assert.match(body.instructions, /Sé breve y directo/)
+    assert.match(body.instructions, /Consulta formal/)
+    assert.doesNotMatch(JSON.stringify(body), /MARCA_PRIVADA/)
     assert.equal(body.store, false)
     assert.equal(body.model, 'gpt-6-luna')
     const prev = body.input.at(-1).output
@@ -51,6 +55,7 @@ test('SDK Responses con doble local · claves opacas, página visual y rechazo d
       }
       name = 'preparar_borrador'
       args = {
+        subject: 'Ancho del vano V-01',
         outcome: 'missing',
         summary: 'Falta comprobar una medida.',
         question: '¿Cuál es el ancho del vano?',
@@ -86,7 +91,26 @@ test('SDK Responses con doble local · claves opacas, página visual y rechazo d
     })
   }
   const events: string[] = []
-  const finding = await investigate({ ...data, report: (line) => events.push(line) }, double)
+  const finding = await investigate(
+    {
+      ...data,
+      issue: {
+        ...data.issue,
+        template: {
+          id: 'test',
+          name: 'MARCA_PRIVADA',
+          style: 'direct',
+          boxes: [
+            { field: 'question', rect: [0, 0, 1, 0.1] },
+            { field: 'subject', rect: [0, 0.2, 1, 0.1] },
+          ],
+        },
+      },
+      report: (line) => events.push(line),
+    },
+    double,
+  )
+  assert.equal(finding.subject, 'Ancho del vano V-01')
   assert.deepEqual(events, finding.actions)
   assert.equal(finding.sources[0].code, 'A-103')
   assert.equal(finding.sources[0].rev, '04')
@@ -103,4 +127,61 @@ test('Fallo de proveedor en doble local · conserva un error seguro en vez de un
     investigate(await synthetic(), failure),
     (e) => e instanceof AnalysisError && e.message.includes('403') && !e.message.includes('interno'),
   )
+})
+
+test('Sin plantilla, la guía pide corregir materia y consulta. El autor conserva su asunto manual', async () => {
+  process.env.OPENAI_API_KEY = 'test'
+  const data = await synthetic()
+  const { proposal } = await import('../app/cases')
+  const actions = [
+    'listar_documentos',
+    'buscar_rdi',
+    'preparar_borrador',
+    'preparar_borrador',
+    'preparar_borrador',
+  ]
+  let turn = 0
+  const corrections: string[] = []
+  const double: typeof fetch = async (_url, opts) => {
+    const body = JSON.parse(opts?.body as string)
+    assert.match(body.instructions, /Solicitud de información de obra/)
+    assert.doesNotMatch(body.instructions, /Formato de la obra\./)
+    if (turn > 2) corrections.push(JSON.parse(body.input.at(-1).output).corregir)
+    const name = actions[turn++]
+    const args =
+      turn < 3
+        ? {}
+        : {
+            subject: turn === 3 ? ' ' : 'Definición del ancho libre del vano V-01',
+            summary: 'Se informó una duda sobre el ancho libre. Falta la lámina de detalle.',
+            question: turn === 4 ? 'Ejecutar el vano.' : '¿Qué ancho libre corresponde al vano V-01?',
+            pending: '¿Puede aportar la lámina del vano V-01?',
+            outcome: 'missing',
+            match: null,
+            comparison: null,
+            sources: [],
+          }
+    return Response.json({
+      id: 'resp_' + turn,
+      object: 'response',
+      status: 'completed',
+      output: [
+        {
+          type: 'function_call',
+          name,
+          call_id: 'call_' + turn,
+          arguments: JSON.stringify(args),
+          status: 'completed',
+        },
+      ],
+    })
+  }
+  const result = await investigate({ ...data, docs: [] }, double)
+  assert.equal(corrections.length, 2)
+  assert.match(corrections[0], /materia/)
+  assert.match(corrections[1], /pregunta/)
+  const original = { ...data.issue, background: '', pending: '', question: '', sources: [] }
+  assert.equal(proposal(data.issue, original, result).subject, 'Definición del ancho libre del vano V-01')
+  assert.equal(proposal(data.issue, { ...original, subject: 'Mi asunto' }, result).subject, 'Mi asunto')
+  assert.equal(proposal(data.issue, original, { ...result, subject: undefined }).subject, original.subject)
 })

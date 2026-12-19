@@ -4,13 +4,43 @@
 
 La biblioteca se inicia vacía. Administración y quienes tengan permiso de carga pueden [cargar los PDF de la obra](../README.md#empezar-con-una-obra). La carga guarda el archivo original y comprueba que pueda abrirse. El análisis en línea empieza al investigar, crear un borrador con análisis o volver a consultar una fuente.
 
-## Carga masiva
+## Gestor de documentos
 
-Selecciona o arrastra varios PDF en **Documentación → Carga masiva**. El navegador examina el nombre, el título interno y el texto de las dos primeras páginas mediante [PDF.js](https://mozilla.github.io/pdf.js/api/draft/module-pdfjsLib-PDFDocumentProxy.html). Si encuentra menos de 20 caracteres en la primera, intenta leerla con [Tesseract.js](https://github.com/naptha/tesseract.js/blob/master/docs/api.md) en español. El motor y el diccionario se sirven desde esta instalación. La clasificación no requiere enviar archivos a un proveedor externo.
+Las carpetas agrupan los PDF por la especialidad registrada en la obra. En móvil, usa el selector de especialidad. La carpeta puede diferir de la ubicación del original en el PC. La barra inferior suma los archivos y las páginas visibles. El total de vigentes corresponde a toda la obra. Pulsa **Archivos** para volver al inicio del explorador.
 
-El catálogo reconoce convenciones como A-103-05, EETT, NCh y OGUC. El tipo y la especialidad se pueden corregir. Si no hay datos suficientes, completa código y revisión. La lectura óptica de un plano puede confundir números o letras, especialmente si su rótulo es pequeño. La revisión humana sigue el criterio de [revisión de láminas de Autodesk](https://help.autodesk.com/cloudhelp/ENU/Build-Sheets/files/sheets-upload-publish/Review_Edit_Sheet_Numbers_Autodesk_Build.html). Estas sugerencias no acreditan medidas ni reemplazan el documento original.
+- Busca por código, título, especialidad, tipo o revisión. Pulsa una cabecera de columna para ordenar por código, nombre, revisión o páginas. Pulsa otra vez para invertir el orden. En móvil y en la vista de miniaturas, abre **Filtros** para elegir el orden.
+- Alterna entre lista y miniaturas. Las miniaturas se generan en el navegador al acercarte a cada archivo. Pulsa el título o la portada para abrir el documento. El icono de descarga guarda el PDF original.
+- Para comparar, selecciona dos archivos y pulsa **Comparar**. La selección se mantiene al cambiar de carpeta o de estado. Para ver dos versiones del mismo plano, busca su código y elige **Filtros → Todas las revisiones**. Quita una selección con la cruz junto al código.
+- La consulta, la descarga y la comparación manual no envían contenido a Luna. **Nueva revisión** y **Cargar documentos** requieren permiso de carga.
 
-**Editar en conjunto** aplica tipo y especialidad a los documentos pendientes y rellena solo las revisiones vacías. Se bloquean las parejas de código y revisión repetidas. Cada PDF genera un documento con una revisión. Se guarda en orden de lista y la última revisión de cada código queda vigente. Un error no revierte los archivos guardados. Corrige o quita las filas con problemas y reintenta las pendientes.
+## Plantilla de empresa
+
+Cada obra empieza con el formato de RDI Facil. Solo Administración puede cambiarlo, incluso si Oficina o Terreno tienen permiso para cargar documentos.
+
+1. Abre **Documentación → Plantilla de RDI → Subir plantilla**. En móvil, toca el icono de documento junto a Actualizar. Usa un formulario en blanco de una página en PDF, sin contraseña ni rotación, de hasta 16 MiB. Cada lado debe medir de 216 a 3600 puntos. Conserva el logotipo y los rótulos. Quita respuestas, firmas y datos de otras obras, porque quedarán visibles en cada portada.
+2. Nombra el formato y elige cómo debe redactar Luna. Puedes elegir **Formal**, **Breve y directo** o **Técnico detallado**.
+3. Elige **Asunto** y arrastra sobre su espacio en blanco. Repite con **Consulta formal**. Ambos son obligatorios. Puedes agregar obra, folio, fechas, antecedentes, respaldos y firmas, entre otros campos. Cada campo ocupa una sola zona. Para ajustar una zona, vuelve a dibujarla o introduce porcentajes desde el borde superior izquierdo. Evita superposiciones.
+4. Pulsa **Guardar plantilla**. Inicia una nueva investigación y comprueba el resultado en la vista previa del borrador antes de firmar.
+
+![Editor con dos áreas de ejemplo](pdf/plantilla-rdi.png)
+
+La portada usa una imagen del formulario con los valores superpuestos. Las acciones y los controles interactivos del archivo original se descartan. Cuando el texto no cabe, aparece «Ver anexo» o un asterisco. El anexo incluye siempre la ficha completa con las fuentes y firmas que correspondan. El flujo de revisión, los permisos y la numeración siguen siendo los de la obra.
+
+**Reemplazar plantilla** y **Usar formato estándar** afectan a las investigaciones nuevas. Cada investigación mantiene el formato vigente cuando se registró su observación, incluso si el borrador se crea después. Los archivos anteriores permanecen en el almacenamiento de la obra para poder reproducir esas vistas. Los PDF emitidos se conservan sin cambios.
+
+## Cargar documentos
+
+Selecciona o arrastra uno o varios PDF en **Documentación → Cargar documentos**. El navegador examina el nombre, el título interno y el texto de las dos primeras páginas mediante [PDF.js](https://mozilla.github.io/pdf.js/api/draft/module-pdfjsLib-PDFDocumentProxy.html). Si encuentra menos de 20 caracteres en la primera, intenta leerla con [Tesseract.js](https://github.com/naptha/tesseract.js/blob/master/docs/api.md) en español. El motor y el diccionario se sirven desde esta instalación. La clasificación no requiere enviar archivos a un proveedor externo.
+
+El catálogo reconoce convenciones como A-103-05, EETT, NCh y OGUC. El tipo y la especialidad se pueden corregir. Si falta el código, complétalo. Si no se identifica una revisión se propone `SR` (sin revisión identificada). Puedes cambiarla antes de guardar. Los archivos solo se envían al servidor al pulsar **Guardar**. La lectura óptica de un plano puede confundir números o letras, especialmente si su rótulo es pequeño. La revisión humana sigue el criterio de [revisión de láminas de Autodesk](https://help.autodesk.com/cloudhelp/ENU/Build-Sheets/files/sheets-upload-publish/Review_Edit_Sheet_Numbers_Autodesk_Build.html). Estas sugerencias no acreditan medidas ni reemplazan el documento original.
+
+La revisión se busca en el nombre, los metadatos y los rótulos de las dos primeras páginas. Por ejemplo, se reconoce `A-103-05.pdf` como código `A-103` y revisión `05`. En un plano con capa de texto se comprueba también la casilla situada a la derecha de «Revisión». Una abreviatura como RH o el texto de la línea siguiente no bastan para asignar una revisión. Si hay candidatos contradictorios, revisa el original y completa esa fila a mano. La edición en conjunto omite esos conflictos.
+
+Un archivo de 107 páginas se puede subir completo con un único código. La página citada coincide con la posición en el PDF. El límite de 500 páginas por archivo es independiente de las 10 vistas por investigación. En documentos largos, indica a Luna la sección o página que te interesa.
+
+**Editar en conjunto** aplica tipo y especialidad a los documentos pendientes y permite sustituir el valor automático SR y completar revisiones vacías. Conserva las revisiones detectadas o escritas a mano. Se bloquean las parejas de código y revisión repetidas. Cada PDF genera un documento con una revisión. Se guarda en orden de lista y la última revisión de cada código queda vigente. Un error no revierte los archivos guardados. Corrige o quita las filas con problemas y reintenta las pendientes.
+
+Para actualizar una lámina desde **Nueva revisión**, selecciona un PDF. Se conserva el código y se proponen el título, el tipo y la especialidad vigentes. Si el archivo apunta a otro código, comprueba que corresponde a ese documento antes de confirmar. La aplicación impide que un SR automático sustituya una revisión vigente sin intervención del usuario.
 
 ## Caso de prueba automatizado
 
@@ -41,7 +71,7 @@ Para ensayar el cambio de revisión durante las firmas, usa oficina técnica o a
 
 El visor y su worker se preparan desde el mismo paquete `pdfjs-dist` al iniciar el desarrollo o compilar. Los mapas de caracteres, perfiles ICC, fuentes estándar y módulos WASM se sirven localmente. Los documentos privados pasan por `/api/file` con sesión y comprobación de obra. Ningún documento de una obra se publica como recurso estático.
 
-El servidor usa PDF.js y `@napi-rs/canvas` para renderizar un PNG de hasta 1.800 píxeles por lado. Un recorte se rasteriza directamente en la región elegida y no incluye texto extraído de otras zonas. Los planos del vano usan glifos convertidos en contornos vectoriales, sin capa textual. Los archivos admiten hasta 16 MiB y 100 páginas. Se rechazan archivos protegidos por contraseña o inválidos. La carga comprueba la primera página, por lo que una página posterior dañada aún puede fallar al abrirse. Los mapas de bits internos mayores de 25 megapíxeles exceden el límite del visor. Ante una duda de legibilidad, abre el original o pide una copia autorizada de menor tamaño.
+El servidor usa PDF.js y `@napi-rs/canvas` para renderizar un PNG de hasta 1.800 píxeles por lado. Un recorte se rasteriza directamente en la región elegida y no incluye texto extraído de otras zonas. Los planos del vano usan glifos convertidos en contornos vectoriales, sin capa textual. Los archivos admiten hasta 16 MiB y 500 páginas. Se rechazan archivos protegidos por contraseña o inválidos. La carga comprueba la primera página, por lo que una página posterior dañada aún puede fallar al abrirse. Los mapas de bits internos mayores de 25 megapíxeles exceden el límite del visor. Ante una duda de legibilidad, abre el original o pide una copia autorizada de menor tamaño.
 
 `pdf-lib` permite generar tanto los dibujos vectoriales como el PDF A4 final sin navegador en el servidor. `@pdf-lib/fontkit` incrusta los subconjuntos de Liberation Sans incluidos en PDF.js. Los caracteres ausentes en esa tipografía se identifican mediante su código Unicode entre corchetes. Las licencias de las fuentes se conservan en `pdfjs-dist/standard_fonts` y se copian junto con los archivos del visor.
 

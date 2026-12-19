@@ -91,7 +91,9 @@ export async function withErrors(req: NextRequest, run: () => Promise<Response>)
       message = e.message
     } else if (e instanceof z.ZodError) {
       status = 422
-      if (e.issues.some((issue) => issue.path[0] === 'name' || issue.path[0] === 'names'))
+      if (e.issues.some((i) => i.path[0] === 'boxes'))
+        message = 'Marca al menos Asunto y Consulta formal, sin superponer ni repetir campos.'
+      else if (e.issues.some((issue) => issue.path[0] === 'name' || issue.path[0] === 'names'))
         message =
           'Escribe el nombre de la obra (hasta 120 caracteres) y revisa los perfiles (hasta 80 cada uno).'
       else if (e.issues.some((issue) => issue.path[0] === 'file'))
@@ -135,7 +137,8 @@ async function readCommand(req: NextRequest) {
   if (!isUpload) return command.parse(JSON.parse(new TextDecoder().decode(data)))
   const form = await new Response(data, { headers: { 'Content-Type': type } }).formData()
   ensure(
-    form.get('action') === 'upload' && form.getAll('file').length === 1,
+    (form.get('action') === 'upload' || form.get('action') === 'template') &&
+      form.getAll('file').length === 1,
     'Adjunta un solo archivo PDF.',
     422,
   )

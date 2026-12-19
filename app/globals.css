@@ -1622,7 +1622,8 @@ header {
     margin-bottom: 22px;
   }
 }
-dialog.wide[aria-label='Carga masiva'] {
+dialog.wide[aria-label='Cargar documentos'],
+dialog.wide[aria-label='Nueva revisión'] {
   width: min(96vw, 1180px);
   max-height: 94dvh;
 }
@@ -1634,4 +1635,18 @@ dialog.wide[aria-label='Carga masiva'] {
 }
 .first-doc .doc-buttons button {
   margin: 0;
+}
+
+@media (max-width: 650px) {
+  .template-link span {
+    display: none;
+  }
+  .pagehead .template-link {
+    padding: 8px;
+    margin: 0;
+  }
+}
+dialog.wide[aria-label='Plantilla de la empresa'] {
+  width: min(96vw, 1180px);
+  max-height: 94dvh;
 }

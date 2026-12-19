@@ -1,3 +1,4 @@
+import { activeTemplate } from './templates'
 import type { PendingMember, Content, Doc, Event, Issue, Rdi, Topic, Workspace } from '../lib/types'
 import { demo, examples, hash, type Query, type Scope } from './db'
 import { activeSignatures, alerts, type Acknowledgement } from './workflow'
@@ -68,6 +69,7 @@ export async function workspace(ctx: Scope): Promise<Workspace> {
     }
   })
   return {
+    template: await activeTemplate(ctx),
     user,
     site,
     sites,

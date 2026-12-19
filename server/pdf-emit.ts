@@ -21,9 +21,9 @@ const dateTime = new Intl.DateTimeFormat('es-CL', {
   hourCycle: 'h23',
   timeZone: 'America/Santiago',
 })
-const date = (value: string) => dateTime.format(new Date(value))
+export const date = (value: string) => dateTime.format(new Date(value))
 
-function typesetter(font: PDFFont) {
+export function typesetter(font: PDFFont) {
   const chars = new Set(font.getCharacterSet())
   const widths = new Map<string, number>()
   function units(char: string) {
@@ -69,7 +69,7 @@ function typesetter(font: PDFFont) {
   return wrap
 }
 
-export async function renderRdi(rdi: Rdi, site: Site): Promise<Uint8Array> {
+export async function renderRdi(rdi: Rdi, site: Site, annex = false): Promise<Uint8Array> {
   const pdf = await PDFDocument.create()
   pdf.registerFontkit(fontkit)
   const [regular, bold] = await Promise.all(
@@ -144,6 +144,7 @@ export async function renderRdi(rdi: Rdi, site: Site): Promise<Uint8Array> {
   }
   y += 4
   reserve(70)
+  if (annex) row('Autor', rdi.author.name)
   row('Elemento', c.element)
   row('Ubicación', c.location)
   row('Especialidades', c.disciplines)

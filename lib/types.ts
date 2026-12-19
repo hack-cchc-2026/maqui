@@ -1,3 +1,4 @@
+import type { Template } from './template'
 export type Role = 'field' | 'office' | 'admin'
 export const roles = {
   field: 'Jefe de terreno',
@@ -31,6 +32,7 @@ export type Source = {
 }
 export type Topic = { text: string; element: string; location: string; disciplines: string; subject: string }
 export type Finding = {
+  subject?: string
   outcome: 'clear' | 'missing' | 'similar' | 'new'
   summary: string
   question: string
@@ -40,6 +42,7 @@ export type Finding = {
   actions: string[]
 }
 export type Issue = Topic & {
+  template?: Template
   id: string
   authorId: string
   finding?: Finding
@@ -67,6 +70,7 @@ export type Rdi = {
 export type PendingMember = { email: string; role: 'field' | 'office'; canUpload: boolean }
 export type Account = { canCreate?: boolean; id: string; name: string; email: string }
 export type Workspace = {
+  template?: Template
   examples: boolean
   user: Member
   site: Site

@@ -5,10 +5,11 @@ import { PGlite } from '@electric-sql/pglite'
 
 // Esto comprueba las reglas SQL, no la infraestructura real de Auth o Storage.
 test('RLS de Supabase en PostgreSQL embebido con esquema simulado de Storage', async () => {
-  const [db, core, security] = await Promise.all([
+  const [db, core, security, templates] = await Promise.all([
     PGlite.create(),
     readFile('migrations/001_core.sql', 'utf8'),
     readFile('migrations/002_supabase.sql', 'utf8'),
+    readFile('migrations/004_templates.sql', 'utf8'),
   ])
   try {
     await db.exec(`
@@ -25,6 +26,7 @@ test('RLS de Supabase en PostgreSQL embebido con esquema simulado de Storage', a
       grant select,insert on storage.objects to authenticated;`)
     await db.exec(core)
     await db.exec(security)
+    await db.exec(templates)
     await db.exec(`
       insert into rdif.sites(id,name) values('robles','Los Robles'),('sur','Parque Sur');
       insert into rdif.members(site_id,id,name,role)
@@ -36,6 +38,13 @@ test('RLS de Supabase en PostgreSQL embebido con esquema simulado de Storage', a
     await db.exec("set rdif.user_id='00000000-0000-0000-0000-000000000001'")
     assert.deepEqual((await db.query('select id from rdif.sites for update')).rows, [{ id: 'robles' }])
     await assert.rejects(() => db.exec("insert into rdif.documents values ('sur','S-101')"), /security/)
+    await assert.rejects(
+      () =>
+        db.exec(
+          "insert into rdif.templates(site_id,updated_by) values('robles',current_setting('rdif.user_id'))",
+        ),
+      /security/,
+    )
     await assert.rejects(() => db.exec("update rdif.members set role='admin'"), /permission/)
     await db.exec(
       "reset role;set role authenticated;set request.jwt.sub='00000000-0000-0000-0000-000000000001'",
