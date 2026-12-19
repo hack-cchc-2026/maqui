@@ -1,0 +1,128 @@
+.mark {
+  display: flex;
+  align-items: center;
+}
+.track {
+  display: block;
+  width: 100%;
+  height: 4px;
+  margin: 16px 0 20px;
+  accent-color: var(--teal);
+}
+@media (forced-colors: none) {
+  .track {
+    appearance: none;
+    border: none;
+    border-radius: 4px;
+    overflow: hidden;
+    background: linear-gradient(90deg, #dfefed 30%, #008878 50%, #dfefed 70%) center / 220% 100%;
+  }
+  .track::-webkit-progress-bar {
+    background: transparent;
+  }
+  .track::-moz-progress-bar {
+    background: transparent;
+  }
+}
+@media (prefers-reduced-motion: no-preference) {
+  .track {
+    animation: scan 2.4s ease-in-out infinite alternate;
+  }
+}
+@keyframes scan {
+  from {
+    background-position: 105% center;
+  }
+  to {
+    background-position: -5% center;
+  }
+}
+.events {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+.events li {
+  display: flex;
+  align-items: flex-start;
+  gap: 12px;
+  position: relative;
+  padding-bottom: 18px;
+  margin: 0;
+  font-size: 13.5px;
+  color: var(--ink);
+  font-weight: 570;
+  overflow-wrap: anywhere;
+}
+.events li:last-child {
+  padding-bottom: 0;
+}
+.events li:not(:last-child)::before {
+  content: '';
+  position: absolute;
+  top: 32px;
+  bottom: 2px;
+  left: 15px;
+  width: 1px;
+  background: var(--line);
+}
+.events li > div {
+  align-self: center;
+}
+.mark {
+  flex: none;
+  justify-content: center;
+  width: 30px;
+  height: 30px;
+  border-radius: 50%;
+  color: var(--teal);
+  background: #eaf6f3;
+}
+.mark svg {
+  width: 16px;
+  height: 16px;
+}
+.panel > .events li:first-child .mark {
+  background: var(--teal);
+  color: white;
+}
+.panel .events li.warning .mark {
+  background: #fff3d9;
+  color: #875300;
+}
+.events small {
+  margin-top: 2px;
+  font-variant-numeric: tabular-nums;
+}
+.panel details {
+  border-top: 1px solid var(--line);
+  padding-top: 8px;
+  color: var(--teal);
+}
+.panel summary {
+  padding-block: 10px;
+}
+.panel details .events {
+  margin-top: 8px;
+}
+.panel:has(~ .notice, ~ button, ~ p) {
+  margin-bottom: 16px;
+}
+
+.count {
+  display: inline-block;
+  margin-left: 7px;
+  border-radius: 5px;
+  padding: 0 6px;
+  background: var(--bg);
+  color: var(--muted);
+  font-size: 12px;
+}
+@media (max-width: 740px) {
+  .events li:not(:last-child) {
+    padding-bottom: 12px;
+  }
+  .track {
+    margin: 12px 0 16px;
+  }
+}

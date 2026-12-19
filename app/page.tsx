@@ -28,7 +28,8 @@ import {
 } from 'lucide-react'
 import { roles, type Doc, type Rdi, type Workspace, type Issue, type Content, type Crop } from '@/lib/types'
 import { type Item, Modal, Avatar, task, docItem, fileUrl, Library, when, nextRole } from './common'
-import { Interview, Findings, Versions, Diff, Editor, List, proposal } from './cases'
+import { Interview, Findings, Versions, Diff, Editor, List } from './cases'
+import { proposal } from './proposal'
 import Building from './Building'
 import { Docs } from './Documents'
 import { styles as writingStyles } from '@/lib/template'
@@ -635,18 +636,25 @@ function Desk({ initial }: { initial: Workspace }) {
               </button>
             </p>
           )}
-          {r && data && authorMode && finding && finding.outcome !== 'review' && !updating && !progress[issue.id] && (
-            <button
-              className="primary full"
-              onClick={() => {
-                propose(proposal(issue, data, finding))
-                popup('changes')
-              }}
-            >
-              <Check />
-              Revisar propuesta
-            </button>
-          )}
+          {r &&
+            data &&
+            authorMode &&
+            finding &&
+            finding.outcome !== 'review' &&
+            finding.outcome !== 'missing' &&
+            !updating &&
+            !progress[issue.id] && (
+              <button
+                className="primary full"
+                onClick={() => {
+                  propose(proposal(issue, data, finding))
+                  popup('changes')
+                }}
+              >
+                <Check />
+                Revisar propuesta
+              </button>
+            )}
         </>
       }
     />
@@ -720,15 +728,12 @@ function Desk({ initial }: { initial: Workspace }) {
             <div className="hero">
               <Building />
               <div>
-                <span className="eyebrow">Investigación técnica</span>
                 <h1>{title}</h1>
-                <p id="observation-hint">
-                  Cuenta qué encontraste, dónde y qué impide avanzar. Luna revisará los documentos de la obra.
-                </p>
+                <p id="observation-hint">Describe qué encontraste y qué necesitas aclarar.</p>
               </div>
             </div>
           ) : (
-            <div className="pagehead">
+            <div className={view === 'research' ? 'pagehead research-head' : 'pagehead'}>
               {view === 'editor' && (
                 <button
                   className="link"
@@ -776,7 +781,7 @@ function Desk({ initial }: { initial: Workspace }) {
                   )}
                 </div>
               </div>
-              {view === 'research' && (
+              {view === 'research' && (!updating || issues.length > 1) && (
                 <p>
                   {issues.length === 1
                     ? 'Revisa la interpretación y decide cómo continuar.'
@@ -790,20 +795,17 @@ function Desk({ initial }: { initial: Workspace }) {
             <div className={'columns home ' + (visible ? '' : 'nolib')}>
               <div className="stack">
                 <section className="box inputbox">
-                  <div className="heading">
-                    <h2>
-                      <PencilLine />
-                      <label htmlFor="field-observation">Observación de terreno</label>
-                    </h2>
-                    <span className="muted counter">{text.length} / 5000</span>
-                  </div>
+                  <h2>
+                    <PencilLine />
+                    <label htmlFor="field-observation">Observación de terreno</label>
+                  </h2>
                   <div className="observation">
                     <textarea
                       id="field-observation"
                       aria-describedby="observation-hint"
                       required
                       maxLength={5000}
-                      placeholder="Al replantear la puerta del baño medimos 85 cm de vano. El plano indica 90 cm y tenemos que encargar el marco."
+                      placeholder="Ejemplo: El vano de la puerta mide 85 cm y el plano indica 90 cm. ¿Qué medida usamos para pedir el marco?"
                       value={text}
                       onChange={(e) => {
                         write(e.target.value)
@@ -827,6 +829,7 @@ function Desk({ initial }: { initial: Workspace }) {
                           Ver documentos
                         </button>
                       )}
+                      <span className="muted counter">{text.length} / 5000</span>
                     </div>
                   </div>
                   <div className="actions">
@@ -906,6 +909,7 @@ function Desk({ initial }: { initial: Workspace }) {
                 })
               }
               dirty={dirty}
+              investigating={!!updating}
               enabled={!busy}
             >
               {findings}

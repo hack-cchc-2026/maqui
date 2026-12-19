@@ -333,14 +333,11 @@ nav button svg.lucide {
   margin-top: 27px;
   padding: 25px 0;
 }
-.caption,
-.eyebrow {
+.caption {
   font-size: 10.5px;
   letter-spacing: 0.135em;
   font-weight: 700;
   text-transform: uppercase;
-}
-.caption {
   color: #91afc1;
   margin: 0 12px 11px;
 }
@@ -468,9 +465,9 @@ header {
   overflow: hidden;
   display: flex;
   align-items: center;
-  min-height: 174px;
-  padding: 27px 32px;
-  margin-bottom: 26px;
+  min-height: 128px;
+  padding: 22px 30px;
+  margin-bottom: 22px;
 }
 .hero .building {
   position: absolute;
@@ -484,14 +481,8 @@ header {
 .hero > div {
   width: 56%;
 }
-.eyebrow {
-  color: #057265;
-  margin-bottom: 9px;
-  display: block;
-}
 .hero p {
-  max-width: 465px;
-  margin-top: 9px;
+  margin-top: 6px;
   font-size: 14px;
   color: #3a5965;
 }
@@ -529,45 +520,73 @@ header {
     0 1px 2px #13384d03;
   min-width: 0;
 }
-.observation {
-  border: 1px solid #cbd9e0;
-  border-radius: 10px;
-  margin-top: 19px;
-  overflow: hidden;
-}
-.observation:focus-within {
-  border-color: #00786d;
-  box-shadow: 0 0 0 3px #00786d15;
+.inputbox:has(textarea:focus) {
+  border-color: var(--teal);
+  box-shadow: 0 0 0 3px #00786d18;
 }
 .observation textarea {
-  border: 0 !important;
-  width: 100%;
-  min-height: 114px;
   display: block;
+  width: 100%;
+  min-height: 144px;
+  max-height: max(180px, 40dvh);
+  field-sizing: content;
   resize: vertical;
-  padding: 16px 17px 8px;
-  line-height: 1.65;
-  outline: none !important;
-  font-size: 15px;
+  margin-top: 14px;
+  padding: 2px 0;
+  border: 0;
+  font-size: 16px;
+  line-height: 1.6;
+  color: var(--ink);
+  caret-color: var(--teal);
+}
+@supports (field-sizing: content) {
+  .observation textarea {
+    resize: none;
+  }
+}
+@media (forced-colors: none) {
+  .inputbox:has(textarea:focus) textarea {
+    outline: none;
+  }
+}
+@media (prefers-reduced-motion: no-preference) {
+  .inputbox {
+    transition: border-color 150ms, box-shadow 150ms;
+  }
 }
 .observation textarea::placeholder {
-  color: #586e7e;
+  color: #64798a;
 }
 textarea::placeholder,
 input::placeholder {
   color: #768996;
 }
 .observation .bar {
-  padding: 4px 9px 9px;
-  gap: 6px;
+  margin: 6px 0 12px;
+  gap: 8px;
 }
 .observation .subtle {
-  font-size: 12.5px;
+  min-height: 38px;
+  max-width: 100%;
+  padding-inline: 11px;
+  border-radius: 20px;
+  color: var(--teal);
+  background: #edf7f5;
+}
+.observation .subtle:hover {
+  background: #d9efeb;
+}
+.observation .counter {
+  margin-left: auto;
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
 }
 .inputbox .actions {
   justify-content: flex-end;
   gap: 12px;
-  margin-top: 20px;
+  margin-top: 0;
+  border-top: 1px solid var(--line);
+  padding-top: 18px;
 }
 .inputbox .actions button {
   min-height: 44px;
@@ -913,15 +932,10 @@ select,
   display: grid;
   margin-top: 16px;
 }
-.document .half,
-.sourcegrid {
+.document .half {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 12px;
-}
-.sourcegrid {
-  grid-template-columns: repeat(auto-fit, minmax(min(195px, 100%), 1fr));
-  gap: 8px;
 }
 .document .bottom {
   border-top: 1px solid var(--line);
@@ -1151,9 +1165,6 @@ dialog.wide {
   :root {
     --rail: 266px;
   }
-  .hero {
-    min-height: 192px;
-  }
   .docrow {
     padding: 19px 0;
   }
@@ -1200,7 +1211,7 @@ dialog.wide {
   .library {
     padding: 16px;
   }
-  .inputbox .heading h2 {
+  .inputbox h2 {
     font-size: 17px;
   }
 }
@@ -1383,27 +1394,28 @@ dialog.wide {
     margin-bottom: 16px;
   }
   .hero {
-    margin-bottom: 15px;
-    padding: 19px 17px;
-    min-height: 154px;
+    margin-bottom: 14px;
+    padding: 16px;
+    min-height: 104px;
   }
   .hero > div {
-    width: 95%;
+    width: 100%;
   }
   .hero .building {
     height: auto;
-    max-width: 85%;
-    opacity: 0.19;
-    right: -66px;
+    max-width: 78%;
+    opacity: 0.4;
+    right: -48px;
     bottom: 0;
+    mask-image: linear-gradient(to right, transparent 30%, black 85%);
+  }
+  .hero h1 {
+    font-size: clamp(21px, 6.3vw, 26px);
   }
   .hero p {
     font-size: 13px;
-    line-height: 1.5;
-    max-width: 94%;
-  }
-  .eyebrow {
-    font-size: 9.5px;
+    line-height: 1.45;
+    max-width: 26ch;
   }
   h1 {
     font-size: 26px;
@@ -1420,36 +1432,24 @@ dialog.wide {
     padding: 16px;
     border-radius: 12px;
   }
-  .inputbox .heading h2 {
+  .inputbox h2 {
     font-size: 16px;
     gap: 7px;
   }
-  .counter {
-    font-size: 11px;
-  }
-  .observation {
-    margin-top: 13px;
-  }
   .observation textarea {
-    font-size: 16px;
-    min-height: 134px;
-    padding: 12px;
+    margin-top: 10px;
+    min-height: 120px;
     line-height: 1.5;
   }
-  .observation .bar {
-    padding: 5px;
-    gap: 0;
-    justify-content: space-between;
-  }
   .observation .subtle {
-    font-size: 11.5px;
-    padding: 6px;
-    gap: 4px;
+    min-height: 44px;
+    font-size: 12px;
+    gap: 5px;
   }
   .inputbox .actions {
     flex-direction: column-reverse;
     align-items: stretch;
-    margin-top: 14px;
+    padding-top: 14px;
   }
   .inputbox .actions button {
     font-size: 14px;
@@ -1521,10 +1521,14 @@ dialog.wide {
     animation: none !important;
   }
 }
-.activity {
-  font-size: 12.5px;
-  margin: 12px 0 20px;
-  color: #34645f;
+.research-dot {
+  display: inline-block;
+  width: 7px;
+  height: 7px;
+  margin-right: 5px;
+  border-radius: 50%;
+  background: var(--teal);
+  vertical-align: middle;
 }
 .stage-times {
   margin: 6px 0 12px;
@@ -1582,11 +1586,6 @@ header {
   .surface main {
     padding-top: 25px;
   }
-  .hero {
-    min-height: 156px;
-    padding-block: 21px;
-    margin-bottom: 22px;
-  }
 }
 dialog.wide[aria-label='Cargar documentos'],
 dialog.wide[aria-label='Nueva revisión'] {
@@ -1615,4 +1614,19 @@ dialog.wide[aria-label='Nueva revisión'] {
 dialog.wide[aria-label='Plantilla de la empresa'] {
   width: min(96vw, 1180px);
   max-height: 94dvh;
+}
+@media (max-width: 380px) {
+  .research-head .heading {
+    flex-wrap: wrap;
+    gap: 6px;
+  }
+  .research-head h1 {
+    font-size: 22px;
+  }
+  .research-head .bar {
+    gap: 4px;
+  }
+  .research-head .secondary {
+    padding-inline: 10px;
+  }
 }

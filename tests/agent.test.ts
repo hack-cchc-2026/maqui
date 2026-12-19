@@ -137,7 +137,7 @@ test('Fallo de proveedor en doble local · conserva un error seguro en vez de un
 test('Sin plantilla, la guía pide corregir materia y consulta. El autor conserva su asunto manual', async () => {
   process.env.OPENAI_API_KEY = 'test'
   const data = await synthetic()
-  const { proposal } = await import('../app/cases')
+  const { proposal } = await import('../app/proposal')
   const actions = [
     'listar_documentos',
     'buscar_rdi',

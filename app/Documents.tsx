@@ -1,3 +1,4 @@
+import { requestPage, paintRaster } from './raster'
 import { useEffect, useRef, useState } from 'react'
 import {
   Download,
@@ -18,7 +19,7 @@ import {
   RotateCcw,
 } from 'lucide-react'
 import { MAX_DOCUMENT_PAGES } from '../lib/document-limits'
-import { canUploadDocuments, type Doc, type Workspace } from '../lib/types'
+import { canUploadDocuments, type Doc, type Rect, type Workspace } from '../lib/types'
 import { clean, docItem, SearchBox, type Item } from './common'
 import css from './Documents.module.css'
 
@@ -28,23 +29,49 @@ const unique = (values: string[]) => Array.from(new Set(values)).sort(collator.c
 // Only fetch visible covers. Limit simultaneous PDF workers on mobile.
 const lanes = [Promise.resolve(), Promise.resolve()]
 let nextLane = 0
-function Cover({ doc }: { doc: Doc }) {
+export function PagePreview({
+  url,
+  pageNumber,
+  rect,
+  marks,
+  label,
+  className,
+}: {
+  url: string
+  pageNumber: number
+  rect?: Rect
+  marks?: Rect[]
+  label: string
+  className: string
+}) {
   const ref = useRef<HTMLCanvasElement>(null)
-  const url = docItem(doc).url
   const [failed, setFailed] = useState(false)
   useEffect(() => {
     const canvas = ref.current
     if (!canvas) return
     const controller = new AbortController()
     const { signal } = controller
+    function mark(canvas: HTMLCanvasElement) {
+      const ctx = canvas.getContext('2d')
+      if (ctx && rect && marks && !signal.aborted) {
+        ctx.strokeStyle = '#b55700'
+        ctx.lineWidth = Math.max(1, canvas.width / 540)
+        for (const [x, y, w, h] of marks) {
+          ctx.strokeRect(x * canvas.width, y * canvas.height, w * canvas.width, h * canvas.height)
+        }
+      }
+    }
     async function draw() {
       if (!canvas || signal.aborted) return
-      const [pdfjs, response] = await Promise.all([
-        import('pdfjs-dist'),
-        fetch(url, { signal, cache: 'no-store' }),
-      ])
+      const response = await requestPage(url, signal, pageNumber, rect)
       if (!response.ok) throw Error()
-      const data = await response.arrayBuffer()
+      if (response.headers.get('content-type')?.includes('application/json')) {
+        const { image } = await response.json()
+        await paintRaster(canvas, image, signal)
+        mark(canvas)
+        return
+      }
+      const [pdfjs, data] = await Promise.all([import('pdfjs-dist'), response.arrayBuffer()])
       if (signal.aborted) return
       pdfjs.GlobalWorkerOptions.workerSrc = '/pdf.worker.min.mjs'
       const task = pdfjs.getDocument({
@@ -55,18 +82,35 @@ function Cover({ doc }: { doc: Doc }) {
         iccUrl: '/pdfjs/iccs/',
         maxImageSize: 25000000,
       })
+      const cancel = () => {
+        void task.destroy().catch(() => {})
+      }
+      signal.addEventListener('abort', cancel, { once: true })
       try {
-        const page = await (await task.promise).getPage(1)
+        const page = await (await task.promise).getPage(pageNumber)
         if (signal.aborted) return
         const size = page.getViewport({ scale: 1 })
-        const viewport = page.getViewport({ scale: Math.min(620 / size.width, 360 / size.height) })
-        canvas.width = Math.ceil(viewport.width)
-        canvas.height = Math.ceil(viewport.height)
+        const [x, y, w, h] = rect ?? [0, 0, 1, 1]
+        const scale = rect
+          ? Math.min(
+              1800 / Math.max(size.width * w, size.height * h),
+              7200 / Math.max(size.width, size.height),
+            )
+          : Math.min(620 / size.width, 360 / size.height)
+        const viewport = page.getViewport({
+          scale,
+          offsetX: -x * size.width * scale,
+          offsetY: -y * size.height * scale,
+        })
+        canvas.width = Math.ceil(viewport.width * w)
+        canvas.height = Math.ceil(viewport.height * h)
         const render = page.render({ canvas, viewport })
         signal.addEventListener('abort', () => render.cancel(), { once: true })
         await render.promise
+        mark(canvas)
       } finally {
-        await task.destroy()
+        signal.removeEventListener('abort', cancel)
+        if (!signal.aborted) await task.destroy()
       }
     }
     const observer = new IntersectionObserver(
@@ -85,15 +129,15 @@ function Cover({ doc }: { doc: Doc }) {
       observer.disconnect()
       controller.abort()
     }
-  }, [url])
+  }, [url, pageNumber, rect, marks])
   return (
-    <span className={css.cover}>
+    <span className={className}>
       {failed ? (
         <span>
           <FileText /> Abrir PDF
         </span>
       ) : (
-        <canvas ref={ref} aria-label={'Vista previa de ' + doc.code} />
+        <canvas ref={ref} aria-label={label} />
       )}
     </span>
   )
@@ -351,7 +395,12 @@ export function Docs({
                 <li className={'listrow ' + css.tile} key={d.id} data-selected={selection.includes(d.id)}>
                   {check(d)}
                   <button className={css.tileOpen} onClick={() => open([docItem(d)])}>
-                    <Cover doc={d} />
+                    <PagePreview
+                      className={css.cover}
+                      url={docItem(d).url}
+                      pageNumber={1}
+                      label={'Vista previa de ' + d.code}
+                    />
                     {fileName(d)}
                   </button>
                   {actions(d)}

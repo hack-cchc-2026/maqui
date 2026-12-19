@@ -1,7 +1,12 @@
 import { useState, useRef, type ReactNode } from 'react'
+import { PagePreview } from './Documents'
+import result from './Results.module.css'
+import ResearchProgress from './ResearchProgress'
 import { evidenceGroups } from '@/lib/evidence'
 import {
   ArrowRight,
+  ScanSearch,
+  Maximize2,
   BookOpen,
   ChevronRight,
   CheckCircle2,
@@ -11,7 +16,6 @@ import {
   FileText,
   GitCompareArrows,
   History,
-  LoaderCircle,
   PencilLine,
   RefreshCw,
   ScrollText,
@@ -39,6 +43,7 @@ import {
 
 export function Sources({ sources, show }: { sources: Source[]; show: (items: Item[]) => void }) {
   const { used, discarded, ignored } = evidenceGroups(sources)
+  const hasValues = used.some((s) => s.value)
   function row(s: Source, index: number) {
     return (
       <button className={'source ' + s.kind} key={s.docId + index} onClick={() => show([sourceItem(s)])}>
@@ -56,22 +61,113 @@ export function Sources({ sources, show }: { sources: Source[]; show: (items: It
     <>
       {!!used.length && (
         <>
-          <h3>
-            <ShieldCheck />
-            Evidencia utilizada
-          </h3>
-          <div className="sourcegrid">{used.map(row)}</div>
-          {used.length >= 2 && (
-            <button className="secondary full" onClick={() => show(used.slice(0, 2).map(sourceItem))}>
-              <GitCompareArrows />
-              Comparar láminas
-            </button>
-          )}
+          <div className={result.evidence}>
+            <div className={result.caption}>
+              <h3>
+                <ShieldCheck aria-hidden />
+                Evidencia utilizada
+              </h3>
+              {used.length >= 2 && (
+                <button className="link" onClick={() => show(used.slice(0, 2).map(sourceItem))}>
+                  <GitCompareArrows />
+                  Comparar láminas
+                </button>
+              )}
+            </div>
+            {used.map((s, i) => {
+              if (!s.attached || !s.rect) return null
+              const item = sourceItem(s)
+              const caption = s.code + ' · Rev. ' + s.rev + ' · pág. ' + s.page
+              return (
+                <button
+                  type="button"
+                  key={i}
+                  className={result.detail}
+                  aria-label={'Ampliar recorte de ' + caption}
+                  onClick={() => show([{ ...item, focusDetail: true }])}
+                >
+                  <span className={result.detailBar}>
+                    <span>
+                      <ScanSearch aria-hidden />
+                      Recorte del plano
+                    </span>
+                    <span>
+                      Ampliar <Maximize2 aria-hidden />
+                    </span>
+                  </span>
+                  <PagePreview
+                    className={result.detailImage}
+                    url={item.url}
+                    pageNumber={s.page}
+                    label={'Detalle de ' + caption}
+                    rect={s.rect}
+                    marks={s.marks}
+                  />
+                  <span className={result.detailFooter}>
+                    <b>{s.code}</b> · Rev. {s.rev} · pág. {s.page}
+                  </span>
+                </button>
+              )
+            })}
+            <table aria-label="Evidencia utilizada">
+              <thead>
+                <tr>
+                  <th scope="col">Documento</th>
+                  {hasValues && <th scope="col">Lectura</th>}
+                  <th scope="col">Detalle</th>
+                </tr>
+              </thead>
+              <tbody>
+                {used.map((s, i) => {
+                  const item = sourceItem(s)
+                  return (
+                    <tr key={s.docId + ':' + s.page + ':' + i}>
+                      <th scope="row">
+                        <button className={'source used ' + result.open} onClick={() => show([item])}>
+                          {!s.attached && (
+                            <PagePreview
+                              className={result.thumb}
+                              url={item.url}
+                              pageNumber={item.page}
+                              label={'Vista previa de ' + s.code}
+                            />
+                          )}
+                          <span>
+                            <b>
+                              {s.code} <ExternalLink aria-hidden />
+                            </b>
+                            <small>
+                              Rev. {s.rev} · pág. {s.page}
+                            </small>
+                          </span>
+                        </button>
+                      </th>
+                      {hasValues && (
+                        <td className={result.value}>
+                          {s.value?.includes(' × ')
+                            ? s.value.split(/ · (?=V-?\d+ · )/i).map((part, n) => (
+                                <span className={result.measure} key={n}>
+                                  {part.replace(/(\d) (m|mm|cm)\b/g, '$1\u00a0$2')}
+                                </span>
+                              ))
+                            : s.value || '—'}
+                        </td>
+                      )}
+                      <td className={result.note}>
+                        {s.note}
+                        {s.criterion && <small>{s.criterion}</small>}
+                      </td>
+                    </tr>
+                  )
+                })}
+              </tbody>
+            </table>
+          </div>
         </>
       )}
       {!!discarded.length && (
         <>
-          <h3>
+          <h3 className={result.excluded}>
             <CircleAlert />
             Descartado para esta conclusión
           </h3>
@@ -154,38 +250,28 @@ export function Findings({
     }[f.outcome]
   return (
     <section className="box findings">
-      <div className="heading">
-        <h2>
-          <SearchCheck />
-          Investigación
-        </h2>
-        {!readOnly && !error && (
-          <button
-            className="icon"
-            disabled={busy}
-            aria-label="Volver a investigar"
-            title="Volver a investigar"
-            onClick={research}
-          >
-            <RefreshCw />
-          </button>
-        )}
-      </div>
-      {busy && (
-        <p className="notice" role="status">
-          <LoaderCircle className="spin" />
-          Consultando antecedentes de la obra…
-        </p>
-      )}
-      {busy && !!activity.length && (
-        <ul className="activity" aria-live="polite">
-          {activity.map((line, k) => (
-            <li key={k}>{line}</li>
-          ))}
-        </ul>
+      {busy ? (
+        <ResearchProgress key={issue.id} activity={activity} />
+      ) : (
+        <div className="heading">
+          <h2>
+            <SearchCheck />
+            {f ? 'Resultado de la investigación' : 'Investigación'}
+          </h2>
+          {!readOnly && !error && (
+            <button
+              className="icon"
+              aria-label="Volver a investigar"
+              title="Volver a investigar"
+              onClick={research}
+            >
+              <RefreshCw />
+            </button>
+          )}
+        </div>
       )}
       {error && !readOnly && (
-        <div className="notice warning" role="alert">
+        <div className={result.interrupted} role="alert">
           <div className="grow">
             <b className="result-label">
               <CircleAlert aria-hidden="true" /> Investigación incompleta
@@ -213,7 +299,7 @@ export function Findings({
       )}
       {f && (
         <>
-          <div className={'highlight ' + f.outcome}>
+          <div className={'highlight ' + f.outcome + ' ' + result.verdict}>
             <b className="result-label" role="status">
               {OutcomeIcon && <OutcomeIcon aria-hidden="true" />}
               {outcomes[f.outcome]}
@@ -221,7 +307,10 @@ export function Findings({
             {f.subject && <h3>{f.subject}</h3>}
             <p>{f.summary}</p>
             {f.verified && (
-              <small>Segunda lectura concordante · Revisa los originales antes de continuar.</small>
+              <small>
+                <ShieldCheck aria-hidden />
+                Segunda lectura concordante · Revisa los originales antes de continuar.
+              </small>
             )}
             {f.outcome === 'missing' && (
               <>
@@ -245,19 +334,18 @@ export function Findings({
               <span>{f.match.description}</span>
             </button>
           )}
-          <Sources show={show} sources={f.sources} />
-          {f.outcome !== 'missing' && f.pending && (
-            <>
-              <h3>Información pendiente</h3>
-              <p>{f.pending}</p>
-            </>
-          )}
           {f.outcome === 'new' && f.question && (
-            <>
+            <div className={result.question}>
               <h3>Consulta sugerida</h3>
               <p>{f.question}</p>
-            </>
+            </div>
           )}
+          {f.outcome !== 'missing' && f.pending && (
+            <p className={result.pending}>
+              <b>Información pendiente</b> · {f.pending}
+            </p>
+          )}
+          <Sources show={show} sources={f.sources} />
           {(f.actions.length > 0 || f.timing) && (
             <details>
               <summary>Actividad de la investigación</summary>
@@ -272,7 +360,7 @@ export function Findings({
         </>
       )}
       {!f && !busy && !error && <p>La observación está registrada. Aún falta verificar los antecedentes.</p>}
-      {!readOnly && (
+      {!readOnly && !busy && (
         <div className="actions">
           {f?.outcome !== 'missing' && (
             <button className="link" disabled={busy} onClick={context}>
@@ -313,7 +401,7 @@ export function Interview({
   children: ReactNode
 }) {
   return (
-    <div className="columns">
+    <div className={active.finding ? 'columns ' + result.layout : 'columns'}>
       <div className="stack">
         {issues.map((i, n) => {
           const r = w.rdis.find((r) => r.issueId === i.id)
@@ -328,7 +416,7 @@ export function Interview({
                 </span>
                 <ChevronRight />
               </button>
-              {i.finding && (
+              {i.finding && issues.length > 1 && (
                 <span className={'pill ' + i.finding.outcome}>{outcomes[i.finding.outcome]}</span>
               )}
               <p>{i.text}</p>
@@ -392,6 +480,7 @@ export function Editor({
   dirty,
   children,
   enabled,
+  investigating,
 }: {
   r: Rdi
   w: Workspace
@@ -405,7 +494,10 @@ export function Editor({
   dirty: boolean
   children: ReactNode
   enabled: boolean
+  investigating: boolean
 }) {
+  const used = w.issues.find((i) => i.id === r.issueId)?.finding?.sources.filter((s) => s.kind === 'used')
+  const repeated = used?.some((s) => s.attached) && JSON.stringify(used) === JSON.stringify(data.sources)
   const me = task(r, w.user)
   const complete = r.state === 'issued' || r.state === 'closed'
   const admin = w.user.role === 'admin'
@@ -495,6 +587,9 @@ export function Editor({
       <div className="mobileTabs">
         {(['edit', 'evidence', 'route'] as const).map((key, i) => (
           <button className={tab === key ? 'on' : ''} key={key} onClick={() => changeTab(key)}>
+            {key === 'evidence' && investigating && (
+              <span className="research-dot" aria-label="Investigando" role="img" />
+            )}
             {['Borrador', 'Evidencias', 'Firmas'][i]}
           </button>
         ))}
@@ -584,7 +679,7 @@ export function Editor({
           )}
         </section>
         <div className="stack">
-          <div className="editor-research">{children}</div>
+          <div className={'editor-research' + (repeated ? ' ' + result.repeated : '')}>{children}</div>
           <div className="editor-route">
             <Track r={r} />
           </div>
@@ -624,21 +719,6 @@ export function Versions({ r }: { r: Rdi }) {
       ))}
     </>
   )
-}
-export function proposal(issue: Issue, data: Content, f: Finding) {
-  return {
-    ...data,
-    element: issue.element || data.element,
-    disciplines: issue.disciplines || data.disciplines,
-    location: issue.location || data.location,
-    text: issue.text,
-    subject:
-      !data.subject.trim() || data.subject === issue.subject ? f.subject || data.subject : data.subject,
-    question: f.question || data.question,
-    pending: f.pending,
-    background: f.summary,
-    sources: f.sources.filter((s) => s.kind === 'used'),
-  }
 }
 export function Diff({
   before,

@@ -217,14 +217,7 @@ export function Library({
     </aside>
   )
 }
-export type Item = {
-  url: string
-  label: string
-  page: number
-  docId?: string
-  rect?: Source['rect']
-  criterion?: string
-}
+export type Item = import('./Viewer').ViewerItem
 export const docItem = (d: Doc): Item => ({
   url: fileUrl('doc', d.id),
   label: d.code + ' · Rev. ' + d.rev,
@@ -236,6 +229,7 @@ export const sourceItem = (s: Source): Item => ({
   label: s.code + ' · Rev. ' + s.rev,
   page: s.page,
   rect: s.rect,
+  marks: s.marks,
   docId: s.docId,
   criterion: [s.value, s.criterion].filter(Boolean).join(' · '),
 })

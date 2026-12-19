@@ -1,6 +1,14 @@
 'use client'
 
-import { useCallback, useEffect, useRef, useState, type KeyboardEvent, type PointerEvent } from 'react'
+import {
+  useCallback,
+  useEffect,
+  useEffectEvent,
+  useRef,
+  useState,
+  type KeyboardEvent,
+  type PointerEvent,
+} from 'react'
 import {
   ChevronLeft,
   ChevronRight,
@@ -15,6 +23,8 @@ import {
   X,
 } from 'lucide-react'
 import type { PDFDocumentProxy, PDFDocumentLoadingTask, RenderTask } from 'pdfjs-dist'
+import type { Raster } from '../lib/raster'
+import { requestPage, paintRaster } from './raster'
 import type { Crop, Rect } from '@/lib/types'
 import styles from './Viewer.module.css'
 
@@ -23,6 +33,8 @@ export type ViewerItem = {
   label: string
   page: number
   rect?: Rect
+  focusDetail?: boolean
+  marks?: Rect[]
   docId?: string
   criterion?: string
 }
@@ -55,7 +67,7 @@ function Sheet({
   onCrop,
   fail,
 }: {
-  doc: PDFDocumentProxy
+  doc: PDFDocumentProxy | Raster
   item: ViewerItem
   page: number
   onCrop?: CropHandler
@@ -74,9 +86,15 @@ function Sheet({
   const area = manual ?? cited
   const valid = manual && manual[2] >= 0.005 && manual[3] >= 0.005
   useEffect(() => {
+    const controller = new AbortController()
     let cancelled = false
     let task: RenderTask | undefined
     void (async () => {
+      if ('image' in doc) {
+        await paintRaster(canvas.current!, doc.image, controller.signal)
+        if (!cancelled) setReady(true)
+        return
+      }
       const pdfPage = await doc.getPage(page)
       if (cancelled) return
       const node = canvas.current!
@@ -93,6 +111,7 @@ function Sheet({
     })
     return () => {
       cancelled = true
+      controller.abort()
       task?.cancel()
     }
   }, [doc, page, fail])
@@ -111,6 +130,18 @@ function Sheet({
       panel.scrollTop = y * paper.clientHeight - panel.clientHeight / 2
     })
   }
+  // Fit once after layout. Manual zoom and scrolling must remain under user control.
+  const fitInitial = useEffectEvent((rect: Rect) => fitRegion(rect))
+  const initialFit = useRef(false)
+  useEffect(() => {
+    if (!ready || !item.focusDetail || !cited || initialFit.current) return
+    const frame = requestAnimationFrame(() => {
+      if (!scroller.current || !surface.current) return
+      initialFit.current = true
+      fitInitial(cited)
+    })
+    return () => cancelAnimationFrame(frame)
+  }, [ready, item.focusDetail, cited])
   function toggleCrop() {
     drag.current = null
     setPick(!pick)
@@ -261,7 +292,38 @@ function Sheet({
           }}
         >
           <canvas ref={canvas} aria-label={item.label + ', página ' + page} />
+          {'image' in doc && doc.detail && cited && (
+            <div
+              aria-hidden
+              style={{
+                pointerEvents: 'none',
+                position: 'absolute',
+                left: cited[0] * 100 + '%',
+                top: cited[1] * 100 + '%',
+                width: cited[2] * 100 + '%',
+                height: cited[3] * 100 + '%',
+                backgroundImage: 'url("' + doc.detail + '")',
+                backgroundSize: '100% 100%',
+              }}
+            />
+          )}
           {show && cited && !manual && <Mark area={cited} />}
+          {show &&
+            cited &&
+            !manual &&
+            item.marks?.map(([x, y, w, h], i) => (
+              <div
+                key={i}
+                aria-hidden
+                className={styles.callout}
+                style={{
+                  left: 100 * (cited[0] + x * cited[2]) + '%',
+                  top: 100 * (cited[1] + y * cited[3]) + '%',
+                  width: 100 * w * cited[2] + '%',
+                  height: 100 * h * cited[3] + '%',
+                }}
+              />
+            ))}
           {show && manual && <Mark area={manual} human />}
         </div>
       </div>
@@ -315,7 +377,7 @@ function Sheet({
 }
 
 function Pane({ item, onCrop }: { item: ViewerItem; onCrop?: CropHandler }) {
-  const [doc, setDoc] = useState<PDFDocumentProxy>()
+  const [doc, setDoc] = useState<PDFDocumentProxy | Raster>()
   const [page, setPage] = useState(item.page)
   const [error, setError] = useState('')
   const [attempt, retry] = useState(0)
@@ -323,10 +385,13 @@ function Pane({ item, onCrop }: { item: ViewerItem; onCrop?: CropHandler }) {
     const controller = new AbortController()
     let task: PDFDocumentLoadingTask | undefined
     void (async () => {
-      const [pdfjs, res] = await Promise.all([
-        import('pdfjs-dist'),
-        fetch(item.url, { cache: 'no-store', signal: controller.signal }),
-      ])
+      const res = await requestPage(
+        item.url,
+        controller.signal,
+        item.page,
+        item.focusDetail && !attempt ? item.rect : undefined,
+        true,
+      )
       if (!res.ok) {
         const message = (await res.json().catch(() => null))?.error
         if (!controller.signal.aborted)
@@ -337,7 +402,12 @@ function Pane({ item, onCrop }: { item: ViewerItem; onCrop?: CropHandler }) {
           )
         return
       }
-      const data = await res.arrayBuffer()
+      if (res.headers.get('content-type')?.includes('application/json')) {
+        const image: Raster = await res.json()
+        if (!controller.signal.aborted) setDoc(image)
+        return
+      }
+      const [pdfjs, data] = await Promise.all([import('pdfjs-dist'), res.arrayBuffer()])
       if (controller.signal.aborted) return
       pdfjs.GlobalWorkerOptions.workerSrc = '/pdf.worker.min.mjs'
       task = pdfjs.getDocument({
@@ -365,7 +435,7 @@ function Pane({ item, onCrop }: { item: ViewerItem; onCrop?: CropHandler }) {
       controller.abort()
       void task?.destroy().catch(() => {})
     }
-  }, [item.url, attempt])
+  }, [item.url, item.page, item.focusDetail, item.rect, attempt])
   const fail = useCallback(
     () => setError('No se pudo dibujar la página solicitada. Verifica el número y la revisión.'),
     [],
@@ -436,8 +506,16 @@ function Pane({ item, onCrop }: { item: ViewerItem; onCrop?: CropHandler }) {
 
 export default function Viewer({ items, onCrop }: Props) {
   const [active, setActive] = useState(0)
+  const root = useRef<HTMLDivElement>(null)
+  const [wide, setWide] = useState(false)
+  useEffect(() => {
+    if (items.length < 2) return
+    const observer = new ResizeObserver(([entry]) => setWide(entry.contentRect.width > 660))
+    observer.observe(root.current!)
+    return () => observer.disconnect()
+  }, [items.length])
   return (
-    <div className={styles.viewer}>
+    <div className={styles.viewer} ref={root}>
       {items.length > 1 && (
         <div className={styles.tabs}>
           {items.map((item, i) => (
@@ -460,7 +538,7 @@ export default function Viewer({ items, onCrop }: Props) {
             aria-label={item.label}
             data-hidden={items.length > 1 && active !== i}
           >
-            <Pane item={item} onCrop={onCrop} />
+            {(wide || active === i) && <Pane item={item} onCrop={onCrop} />}
           </section>
         ))}
       </div>

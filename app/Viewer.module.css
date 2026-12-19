@@ -242,3 +242,10 @@
     padding-block: 6px;
   }
 }
+
+.callout {
+  pointer-events: none;
+  position: absolute;
+  outline: 2px solid #ad5100;
+  border-radius: 2px;
+}
