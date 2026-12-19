@@ -1,3 +1,4 @@
+import { AnalysisLimit } from './limits'
 import { authorizeEdge, remote, matchIdentity, checkMembership } from './access'
 import { createHmac, randomBytes } from 'node:crypto'
 import { createClient } from '@supabase/supabase-js'
@@ -103,7 +104,10 @@ export async function withErrors(req: NextRequest, run: () => Promise<Response>)
       message = 'La solicitud no es válida.'
     } else if (process.env.NODE_ENV === 'development')
       console.error('Error interno RDIF', e instanceof Error ? e.name : 'desconocido')
-    return NextResponse.json({ error: message }, { status, headers: noStore })
+    return NextResponse.json(
+      { error: message, ...(e instanceof AnalysisLimit ? { limit: e.limit } : {}) },
+      { status, headers: noStore },
+    )
   }
 }
 

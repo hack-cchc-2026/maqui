@@ -20,6 +20,7 @@
     "lint": "eslint .",
     "typecheck": "tsc --noEmit",
     "e2e:team": "node scripts/e2e-team.mjs",
+    "e2e:limits": "node scripts/e2e-limits.mjs",
     "e2e:bulk": "node scripts/e2e-bulk.mjs",
     "e2e:empty": "node scripts/e2e-empty.mjs",
     "e2e": "node scripts/e2e.mjs offline",

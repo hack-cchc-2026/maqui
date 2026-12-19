@@ -100,6 +100,7 @@ export function Findings({
   context,
   busy,
   error,
+  limit,
   match,
   actions,
   readOnly = false,
@@ -110,11 +111,13 @@ export function Findings({
   research: () => void
   context: () => void
   busy: boolean
+  limit?: string
   error?: string
   match: (id: string) => void
   actions?: ReactNode
   readOnly?: boolean
 }) {
+  const canRetry = limit !== 'catalog' && limit !== 'history'
   const f = issue.finding
   return (
     <section className="box findings">
@@ -123,7 +126,7 @@ export function Findings({
           <SearchCheck />
           Investigación
         </h2>
-        {!readOnly && (
+        {!readOnly && !error && (
           <button
             className="icon"
             disabled={busy}
@@ -150,10 +153,21 @@ export function Findings({
       )}
       {error && !readOnly && (
         <div className="notice warning" role="alert">
-          {error}
-          <button className="link" onClick={research}>
-            Reintentar
-          </button>
+          <div className="grow">
+            {limit && <b>Investigación incompleta</b>}
+            <p>{error}</p>
+            {limit && <small>Tu observación se conserva. Este intento no generó una propuesta nueva.</small>}
+            {limit && activity.length > 0 && (
+              <details>
+                <summary>Actividad antes de la interrupción</summary>
+                <ul>
+                  {activity.map((line, index) => (
+                    <li key={index}>{line}</li>
+                  ))}
+                </ul>
+              </details>
+            )}
+          </div>
         </div>
       )}
       {actions}
@@ -209,10 +223,12 @@ export function Findings({
             <PencilLine />
             Aportar contexto
           </button>
-          <button className="link" disabled={busy} onClick={research}>
-            <RefreshCw />
-            {f ? 'Volver a investigar' : 'Investigar antecedentes'}
-          </button>
+          {canRetry && (
+            <button className="link" disabled={busy} onClick={research}>
+              <RefreshCw />
+              {error ? 'Reintentar' : f ? 'Volver a investigar' : 'Investigar antecedentes'}
+            </button>
+          )}
         </div>
       )}
     </section>

@@ -1,0 +1,47 @@
+import assert from 'node:assert/strict'
+import { controls, harness } from './harness.mjs'
+
+const kit = await harness('offline')
+try {
+  await kit.launch()
+  const p = await kit.page(true)
+  const { click, field } = controls(p)
+  await p.locator('input[name=name]').fill('Control de límites')
+  await click('Crear obra')
+  await click('Nueva investigación')
+  await field('Observación de terreno').fill('Falta definir la posición de la puerta del vestíbulo.')
+  let attempts = 0
+  await p.route('**/api/work', (route) => {
+    const req = route.request()
+    if (req.method() !== 'POST' || req.postDataJSON().action !== 'analyze' || attempts++ > 0)
+      return route.continue()
+    const lines = [
+      { activity: 'Lámina abierta · A-01 rev. 3 · pág. 2' },
+      { limit: 'views', error: 'Se alcanzó el límite de 10 vistas. Indica una página concreta.' },
+    ]
+    return route.fulfill({
+      status: 200,
+      contentType: 'application/x-ndjson',
+      body: lines.map((x) => JSON.stringify(x) + '\n').join(''),
+    })
+  })
+  await click('Investigar antecedentes')
+  const notice = p.locator('.findings [role=alert]')
+  await notice.waitFor()
+  assert.match(await notice.innerText(), /Investigación incompleta/)
+  assert.match(await notice.innerText(), /10 vistas/)
+  await notice.locator('summary').click()
+  await notice.getByText(/Lámina abierta/).waitFor()
+  assert(await p.evaluate(() => document.documentElement.scrollWidth <= innerWidth))
+  await click('Aportar contexto')
+  const input = p.locator('dialog textarea')
+  assert.match(await input.inputValue(), /vestíbulo/)
+  await input.fill('Falta definir la posición de la puerta del vestíbulo según la lámina A-01, página 2.')
+  await click('Actualizar y volver a investigar')
+  await p.locator('.findings .highlight').waitFor()
+  assert.equal(await notice.count(), 0)
+  assert.equal(attempts, 2)
+  console.log('Aviso, actividad, observación conservada y segundo intento verificados en móvil.')
+} finally {
+  await kit.close()
+}

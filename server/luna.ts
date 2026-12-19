@@ -1,5 +1,16 @@
 import { randomBytes } from 'node:crypto'
-import { Agent, OpenAIResponsesModel, Runner, tool, type ToolsToFinalOutputResult } from '@openai/agents'
+import { budget, checkBudget, AnalysisLimit } from './limits'
+import {
+  MaxTurnsExceededError,
+  ToolTimeoutError,
+  ToolCallError,
+  ModelTimeoutError,
+  Agent,
+  OpenAIResponsesModel,
+  Runner,
+  tool,
+  type ToolsToFinalOutputResult,
+} from '@openai/agents'
 import OpenAI from 'openai'
 import { z } from 'zod'
 import type { Doc, Finding, Investigation, Rdi, Rect, Source } from '../lib/types'
@@ -75,7 +86,7 @@ export async function investigate(input: Investigation, transport?: typeof fetch
     apiKey,
     baseURL: process.env.OPENAI_BASE_URL || undefined,
     maxRetries: 1,
-    timeout: 40_000,
+    timeout: budget.requestMs,
     logLevel: 'off',
     fetch: transport,
   })
@@ -96,18 +107,19 @@ export async function investigate(input: Investigation, transport?: typeof fetch
     memory = false,
     cropSeen = false
   let finding: Finding | undefined
-  const signal = AbortSignal.timeout(110_000)
-  const limits = { errorFunction: null, timeoutMs: 18_000, timeoutBehavior: 'raise_exception' as const }
+  const signal = AbortSignal.timeout(budget.durationMs)
+  const limits = {
+    errorFunction: null,
+    timeoutMs: budget.operationMs,
+    timeoutBehavior: 'raise_exception' as const,
+  }
 
   function charge() {
-    if (++calls > 22 || signal.aborted)
-      throw new AnalysisError('Se alcanzó el límite de la investigación. Precisa el sector y reintenta.')
+    if (signal.aborted) throw new AnalysisLimit('durationMs')
+    checkBudget('calls', ++calls)
   }
   function correct(message: string) {
-    if (++corrections > 2)
-      throw new AnalysisError(
-        'Luna no pudo validar las referencias. Reintenta la investigación o revisa las láminas manualmente.',
-      )
+    checkBudget('corrections', ++corrections)
     return { corregir: message }
   }
   function list(general: boolean) {
@@ -124,10 +136,7 @@ export async function investigate(input: Investigation, transport?: typeof fetch
         pages: d.pages,
         seleccionHumana: d.id === input.crop?.docId ? input.crop.page : null,
       }))
-    if (rows.length > 120)
-      throw new AnalysisError(
-        'Demasiados documentos para esta investigación. Acota la biblioteca del piloto.',
-      )
+    checkBudget('catalog', rows.length)
     record(`${general ? 'Referencias generales' : 'Documentos vigentes'} consultados · ${rows.length}`)
     return rows
   }
@@ -154,10 +163,7 @@ export async function investigate(input: Investigation, transport?: typeof fetch
       parameters: z.object({}),
       execute: () => {
         charge()
-        if (input.issued.length > 80)
-          throw new AnalysisError(
-            'El historial supera el tamaño de este piloto. Revisa las emisiones directamente.',
-          )
+        checkBudget('history', input.issued.length)
         if (!memory) for (const r of input.issued) matches.set(key(), r)
         memory = true
         record(`RDI emitidas consultadas · ${matches.size}`)
@@ -190,10 +196,7 @@ export async function investigate(input: Investigation, transport?: typeof fetch
         const rect =
           seleccion && input.crop?.docId === doc.id && input.crop.page === page ? input.crop.rect : undefined
         if (seleccion && !rect) return correct('No hay selección humana en esa página.')
-        if (++images > 10)
-          throw new AnalysisError(
-            'Límite de diez vistas alcanzado. Indica la página o el detalle y vuelve a investigar.',
-          )
+        checkBudget('views', ++images)
         const bytes = await readDocument(input, doc)
         const view = await inspectPdf(bytes, page, rect).catch(() => null)
         if (!view || view.pages !== doc.pages || !view.image.startsWith('data:image/'))
@@ -201,10 +204,7 @@ export async function investigate(input: Investigation, transport?: typeof fetch
             `No se pudo leer ${doc.code}, rev. ${doc.rev}, pág. ${page}. Revisa el PDF y reintenta.`,
           )
         size += view.image.length
-        if (size > 18_000_000)
-          throw new AnalysisError(
-            'Las vistas exceden el límite de imágenes. Selecciona el sector pertinente y reintenta.',
-          )
+        checkBudget('characters', size)
         const pageKey = 'p' + page + '_' + key()
         // Superposición en el visor solo para archivos idénticos. Nunca se envía
         // la lectura del catálogo de muestras como entrada a Luna.
@@ -361,26 +361,33 @@ export async function investigate(input: Investigation, transport?: typeof fetch
       runner.run(
         agent,
         JSON.stringify({ text, location, element, disciplines, seleccionHumana: Boolean(input.crop) }),
-        { maxTurns: 17, signal },
+        { maxTurns: budget.turns, signal },
       ),
       new Promise<never>((_, reject) =>
         signal.addEventListener('abort', () => reject(signal.reason), { once: true }),
       ),
     ])
   } catch (error) {
-    if (error instanceof AnalysisError) throw error
-    if (error instanceof Error && error.cause instanceof AnalysisError) throw error.cause
-    if (signal.aborted || error instanceof OpenAI.APIConnectionTimeoutError)
-      throw new AnalysisError(
-        'Luna excedió el tiempo de espera. Reintenta con una página o sector específico.',
-      )
+    if (signal.aborted) throw new AnalysisLimit('durationMs')
+    // El SDK puede envolver los errores de una herramienta. Solo se exponen mensajes propios.
+    let cause: unknown = error
+    for (
+      let i = 0;
+      i < 5 && cause instanceof Error;
+      i++, cause = cause instanceof ToolCallError ? cause.error : cause.cause
+    ) {
+      if (cause instanceof AnalysisError) throw cause
+      if (cause instanceof MaxTurnsExceededError) throw new AnalysisLimit('turns')
+      if (cause instanceof ToolTimeoutError) throw new AnalysisLimit('operationMs')
+      if (cause instanceof ModelTimeoutError || cause instanceof OpenAI.APIConnectionTimeoutError)
+        throw new AnalysisLimit('requestMs')
+      if (cause instanceof OpenAI.APIError && cause.status === 429) throw new AnalysisLimit('provider')
+    }
     const status = error instanceof OpenAI.APIError ? error.status : undefined
     const hint =
       status === 401 || status === 403
         ? 'Verifica el acceso al modelo.'
-        : status === 429
-          ? 'Se alcanzó el límite del proveedor.'
-          : 'Revisa la conexión y la compatibilidad del proveedor con Responses.'
+        : 'Revisa la conexión y la compatibilidad del proveedor con Responses.'
     throw new AnalysisError(
       `Luna no completó la investigación${status ? ' (HTTP ' + status + ')' : ''}. ${hint} Puedes reintentar o redactar manualmente.`,
     )

@@ -138,7 +138,7 @@ async function api(
       rest = lines.pop() || ''
       for (const line of lines) {
         const event = JSON.parse(line)
-        if (event.error) throw Error(event.error)
+        if (event.error) throw Object.assign(Error(event.error), { limit: event.limit })
         if (event.activity) onProgress(event.activity)
         else return event
       }
@@ -148,6 +148,7 @@ async function api(
   if (!response.ok || !result)
     throw Object.assign(new Error(result?.error || 'El servidor no respondió. Vuelve a intentarlo.'), {
       status: response.status,
+      limit: result?.limit,
     })
   if (result.needsSite && action !== 'login' && (action || w))
     throw Error('La obra cambió. Recarga la página para continuar.')
@@ -292,6 +293,7 @@ function Desk({ initial }: { initial: Workspace }) {
   const [items, files] = useState<Item[]>([])
   const [target, choose] = useState<Issue>()
   const [reason, explain] = useState('')
+  const [limits, setLimits] = useState<Record<string, string | undefined>>({})
   const [progress, run] = useState<Record<string, string>>({})
   const [activity, report] = useState<Record<string, string[]>>({})
   const [crop, setCrop] = useState<Crop>()
@@ -395,6 +397,7 @@ function Desk({ initial }: { initial: Workspace }) {
     return { id: record.id, version: record.version, state: record.state }
   }
   async function investigate(id: string, from = w, selection?: Crop) {
+    setLimits((prev) => ({ ...prev, [id]: undefined }))
     report((p) => ({ ...p, [id]: [] }))
     run((p) => ({ ...p, [id]: 'busy' }))
     try {
@@ -414,6 +417,7 @@ function Desk({ initial }: { initial: Workspace }) {
       run((p) => ({ ...p, [id]: '' }))
     } catch (e) {
       if ((e as { status?: number }).status === 401) setExpired(true)
+      setLimits((prev) => ({ ...prev, [id]: (e as { limit?: string }).limit }))
       run((p) => ({ ...p, [id]: (e as Error).message }))
     }
   }
@@ -604,6 +608,7 @@ function Desk({ initial }: { initial: Workspace }) {
         const result = w.rdis.find((d) => d.id === id)
         if (result) show([{ url: fileUrl('rdi', id), page: 1, label: result.folio! }])
       }}
+      limit={limits[issue.id]}
       error={updating ? undefined : progress[issue.id]}
       research={() => investigate(issue.id, w, crop)}
       actions={
