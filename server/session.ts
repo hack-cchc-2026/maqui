@@ -1,6 +1,6 @@
 import { beginSession, credentials, endSession, lifetime } from './renewal'
 import { AnalysisLimit } from './limits'
-import { authorizeEdge, remote, matchIdentity, checkMembership } from './access'
+import { authorizeEdge, remote, matchIdentity, checkMembership, localInspector } from './access'
 import { createHmac, randomBytes } from 'node:crypto'
 import { createClient } from '@supabase/supabase-js'
 import { NextRequest, NextResponse } from 'next/server'
@@ -74,9 +74,10 @@ export async function session(req: NextRequest, initial = false): Promise<Sessio
     401,
   )
   matchIdentity(req, data.user.email)
-  const actor = accounts()
+  const actor: Session = accounts()
     ? await identify(data.user, handle)
     : { userId: data.user.id, storage: client(token.access) }
+  if (actor.account?.canCreate && localInspector(req)) actor.account.canInspect = true
   if (token.renewed) renewed.add(req)
   return { ...actor, siteId: req.cookies.get(siteCookie)?.value }
 }
@@ -235,6 +236,7 @@ export async function work(req: NextRequest) {
   }
 
   async function openWorkspace(actor: Session, initial = false) {
+    if (actor.account?.canCreate && localInspector(req)) actor.account.canInspect = true
     if (accounts() && initial) {
       actor.siteId = await selectSite(actor)
       if (!actor.siteId) {

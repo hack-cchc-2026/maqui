@@ -214,6 +214,10 @@ a.primary:hover {
   text-decoration: underline;
   text-underline-offset: 4px;
 }
+.link.danger-link {
+  color: #aa3424;
+  min-height: 44px;
+}
 .subtle {
   padding: 5px 8px;
   font-weight: 520;
@@ -545,7 +549,9 @@ header {
 }
 @media (prefers-reduced-motion: no-preference) {
   .inputbox {
-    transition: border-color 150ms, box-shadow 150ms;
+    transition:
+      border-color 150ms,
+      box-shadow 150ms;
   }
 }
 .observation textarea::placeholder {

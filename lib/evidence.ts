@@ -36,5 +36,7 @@ export function validRect([x, y, w, h]: Rect) {
 // Only project the manual framing for display and export. The original
 // reading, region and relative callouts remain available for audit.
 export function framedSource(source: Source): Source {
-  return source.manualRect ? { ...source, rect: source.manualRect, attached: true, marks: undefined } : source
+  return source.manualRect
+    ? { ...source, rect: source.manualRect, attached: true, marks: undefined, annotations: undefined }
+    : source
 }

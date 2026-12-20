@@ -1,4 +1,4 @@
-import type { RequestFields, FollowFields } from './rdi-form'
+import type { RequestFields, FollowFields, EmissionFields } from './rdi-form'
 import type { Template } from './template'
 export type Role = 'field' | 'office' | 'admin'
 export const roles = {
@@ -20,6 +20,12 @@ export type Doc = {
 }
 export type Rect = [number, number, number, number] // x,y,width,height normalizados, desde arriba
 export type Crop = { docId: string; page: number; rect: Rect }
+export type Annotation = {
+  kind: 'discrepancia' | 'confirmar' | 'referencia'
+  label: string
+  rect: Rect
+  badge: [number, number]
+}
 export type Source = {
   docId: string
   code: string
@@ -30,6 +36,7 @@ export type Source = {
   attached?: true
   precedence?: true
   marks?: Rect[] // relativas al recorte, sin alterar el PDF original
+  annotations?: Annotation[]
   kind: 'used' | 'consulted' | 'discarded'
   note: string
   value?: string
@@ -59,6 +66,7 @@ export type LunaUsage = {
   reasoning: number | null
 }
 export type Finding = {
+  retryUntil?: number
   usage?: LunaUsage
   timing?: { totalMs: number; stages: { name: string; count: number; durationMs: number }[] }
   attemptId?: string
@@ -97,6 +105,7 @@ export type Event = {
   action: string
   reason?: string
   follow?: FollowFields
+  emission?: EmissionFields & { precedence?: Source[] }
 }
 export type Rdi = {
   id: string
@@ -107,6 +116,7 @@ export type Rdi = {
   content: Content
   versions: Content[]
   signatures: Event[]
+  additionalPrecedence?: Source[]
   events: Event[]
   folio?: string
   issuedAt?: string
@@ -114,8 +124,18 @@ export type Rdi = {
   alerts: { cited: Doc; current: Doc }[]
 }
 export type PendingMember = { email: string; role: 'field' | 'office'; canUpload: boolean }
-export type Account = { canCreate?: boolean; id: string; name: string; email: string }
+export type Account = { canInspect?: boolean; canCreate?: boolean; id: string; name: string; email: string }
+export type ClosedRecord = {
+  issueId: string
+  rdiId: string | null
+  version: number | null
+  subject: string
+  author: string
+  date: string
+  revisions: string[]
+}
 export type Workspace = {
+  closedRecords?: ClosedRecord[]
   template?: Template
   examples: boolean
   user: Member
@@ -125,6 +145,7 @@ export type Workspace = {
   pending?: PendingMember[]
   mode: 'demo' | 'supabase' | 'account'
   account?: Account
+  issueEmail?: boolean
   ai: 'demo' | 'openai'
   model: string
   docs: Doc[]
@@ -161,6 +182,15 @@ export function officePrepares(r: Rdi) {
   return (
     r.author.role === 'field' && r.signatures.some((s) => s.by.role === 'field' && s.by.id === r.author.id)
   )
+}
+
+// La firma final deja la versión pendiente de emisión, fuera de la revisión.
+export function canReturnRdi(state: State) {
+  return state === 'office' || state === 'admin'
+}
+
+export function canCloseRdi(state: State) {
+  return state === 'draft' || state === 'returned' || canReturnRdi(state)
 }
 
 export function needsReferral(r: Rdi) {

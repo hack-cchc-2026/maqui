@@ -1,7 +1,9 @@
 import { answerCandidates, answerDocument } from './technical-index'
+import { annotationInput, annotationAnchors, proposals, annotatedImage } from './annotations'
 import { searchPrecedence } from './precedence'
 import { reviewEffort } from './review-effort'
 import { reviewImages } from './review-image'
+import type { ReviewControl, ReviewPacket } from './verification-retry'
 import { displayRevision } from '../lib/revision'
 import { rdiDescription } from '../lib/rdi-description'
 import {
@@ -45,7 +47,7 @@ import { geometryTool } from './geometry'
 import {
   missingAlternatives,
   verify,
-  accepted,
+  reviewIssue,
   attachDetails,
   hold,
   publicText,
@@ -74,8 +76,8 @@ import OpenAI from 'openai'
 import { z } from 'zod'
 import type { Doc, Finding, Investigation, Rdi, Rect, Source } from '../lib/types'
 import { AnalysisError, compare, differenceText, readDocument, type Measurement } from './research'
-import { assessContext, clarify, contextQuestion, localScope, located } from './context'
-import { fold, concreteContext } from './topics'
+import { assessContext, clarify, contextQuestion, localScope, located, measuredReference } from './context'
+import { fold, concreteContext, draftConflict } from './topics'
 import { InvestigationTimer } from './timing'
 import { reasoning } from './luna-usage'
 import { LunaDiagnostics } from './luna-diagnostics'
@@ -135,7 +137,7 @@ const draft = z.object({
   subject: z.string().max(110).describe('Materia específica de una sola consulta'),
   summary: line,
   question: line.describe(
-    'Una pregunta formal entre ¿ y ?. Con comparar_cotas omite cifras de longitud. Para otros contrastes incluye ambas alternativas y su referencia breve.',
+    'Una pregunta formal entre ¿ y ? en una oración. Une referencias con «y», evita el punto y coma. Con comparar_cotas omite cifras de longitud. Para otros contrastes incluye ambas alternativas y su referencia breve.',
   ),
   pending: line,
   match: z.object({ key: z.string(), description: line.describe('Similitudes y diferencias') }).nullable(),
@@ -168,12 +170,28 @@ function criterion(m: Measurement) {
   return [m.magnitude, m.direction, m.element, m.faces, m.stage].filter(Boolean).join(' · ')
 }
 
-export async function investigate(input: Investigation, transport?: typeof fetch): Promise<Finding> {
+export async function investigate(
+  input: Investigation,
+  transport?: typeof fetch,
+  review: ReviewControl = {},
+): Promise<Finding> {
   const diagnostic = new LunaDiagnostics(transport)
   const timer = new InvestigationTimer()
   try {
-    const result = await runInvestigation(input, timer, diagnostic)
-    return { ...result, timing: timer.finish(), usage: diagnostic.usage.snapshot() }
+    const result = await runInvestigation(input, timer, diagnostic, review)
+    const previous = review.retry ? input.issue.finding : undefined
+    const timing = timer.finish()
+    if (previous?.timing) {
+      timing.totalMs += previous.timing.totalMs
+      for (const span of previous.timing.stages) {
+        const stage = timing.stages.find((s) => s.name === span.name)
+        if (stage) {
+          stage.durationMs += span.durationMs
+          stage.count += span.count
+        } else timing.stages.push(span)
+      }
+    }
+    return { ...result, timing, usage: diagnostic.usage.snapshot(previous?.usage?.calls) }
   } finally {
     // Preserve consumption even if the attempt failed or a later retry replaces
     // the finding. No prompts, response IDs, document keys or personal data.
@@ -190,6 +208,7 @@ async function runInvestigation(
   input: Investigation,
   timer: InvestigationTimer,
   diagnostic: LunaDiagnostics,
+  review: ReviewControl,
 ): Promise<Finding> {
   const prompt = input.crop || input.docs.length ? undefined : concreteContext(input.issue.text)
   if (prompt) {
@@ -271,9 +290,14 @@ async function runInvestigation(
     !/\b(?:ancho|espesor|diametro|pendiente|material|longitud|separacion|tramo|profundidad|perfil|distancia|largo|grados?)s?\b/.test(
       fold(input.issue.text),
     )
+  const property = simpleProperty(input.issue.text)
   const inlineProperty =
-    !internal && !input.crop && !geometric && !specifiedHeight && located(input.issue.text)
-      ? simpleProperty(input.issue.text)
+    !internal &&
+    !input.crop &&
+    !geometric &&
+    !specifiedHeight &&
+    (located(input.issue.text) || (property === 'diametro' && measuredReference(input.issue.text)))
+      ? property
       : undefined
   const comparisons = new Map<string, Compared>()
   const actions: string[] = []
@@ -292,6 +316,11 @@ async function runInvestigation(
   const signal = AbortSignal.timeout(budget.durationMs)
   const prepareReviewImage = reviewImages(signal)
   const rawIndex = retrieval(input, docs, signal)
+  if (review.retry) {
+    actions.push(...(input.issue.finding?.actions ?? []))
+    record('Se retoma la segunda lectura con los mismos originales y recortes')
+    return confirmProposal(review.retry)
+  }
   const index = {
     search: (...args: Parameters<typeof rawIndex.search>) =>
       timer.measure('Búsqueda documental', () => rawIndex.search(...args)),
@@ -548,7 +577,7 @@ async function runInvestigation(
           text:
             'Ampliación de los rótulos de la misma fuente ' +
             pageKey +
-            ' (misma clave). Verifica el orden real y las cotas parciales.',
+            ' (misma clave). Verifica el orden real y las cotas parciales. Para rótulos repetidos comprueba cada flecha y su medida. Distingue las indicaciones del ramal de las del artefacto y localiza por separado cada discrepancia en la nota.',
         },
         { type: 'image' as const, image: zoom.image, detail: 'high' as const },
       )
@@ -621,7 +650,11 @@ async function runInvestigation(
       if (leaf && !leaf.ocr) sections.set(sheet, clausePairs(input.issue.text, leaf.text))
     }
     const pairings = sections.get(sheet) ?? []
+    const anchors = detail ? annotationAnchors(labels, detail, input.issue.text) : []
+    const layered = anchors.some((a) => a.layered)
+    if (layered) record('Rótulos superpuestos · contraste con la imagen de ' + doc.code + ' · pág. ' + page)
     originals.set(pageKey, {
+      anchors,
       drawing: isDrawing,
       detail,
       labels,
@@ -639,6 +672,17 @@ async function runInvestigation(
           page,
           rect,
           detallePropuesto: detail,
+          avisoCapas: layered
+            ? 'Hay rótulos superpuestos. El texto extraído incluye versiones ocultas. Lee cada indicación en la ampliación limpia, de izquierda a derecha, y sigue su flecha. Comprueba si la cantidad y los nombres del relato siguen siendo ciertos. Explica por separado qué se ve en cada posición aunque una ya esté corregida. Anota la discrepancia vigente y usa referencia para el contraste visible. Si no se puede leer, deja la duda pendiente.'
+            : undefined,
+          rotulosAnotables: anchors.length
+            ? anchors.map(({ id, text, rect }) => [
+                id,
+                text,
+                Math.round(rect[0] * 100),
+                Math.round(rect[1] * 100),
+              ])
+            : undefined,
           avisoPertinencia: warning,
           contextoVertical: context && {
             pageKey: fullKey,
@@ -648,16 +692,17 @@ async function runInvestigation(
           },
           lecturaVertical: isDrawing ? heightGuide(input.issue.text, labels) : undefined,
           partidasDeLaVista: !rect && pairings.length ? clauseHints(pairings) : undefined,
-          rotulosDelRecorte: detailText.slice(0, 750) || undefined,
-          rotulosDesdeArribaIzquierda: (inlineHeight || inlineProperty) && detail ? undefined : view.labels,
+          rotulosDelRecorte: layered ? undefined : detailText.slice(0, 750) || undefined,
+          rotulosDesdeArribaIzquierda:
+            layered || ((inlineHeight || inlineProperty) && detail) ? undefined : view.labels,
           cadenasVerticalesPosibles: view.verticalHints.length ? view.verticalHints : undefined,
           lecturaCuadro:
             geometric && view.verticalHints.length
               ? 'Verifica en la imagen cada modelo y unidad. En la fila del plano, si se confirman los parciales, transcribe lower como cadenaVertical.antepecho, upper como altoElemento y total como cadenaVertical.totalDesdePiso. La fila de la especificación con alto directo lleva cadenaVertical null.'
               : undefined,
-          textoOrientativo: native,
+          textoOrientativo: layered ? undefined : native,
           zonas:
-            (inlineHeight || inlineProperty) && detail
+            layered || ((inlineHeight || inlineProperty) && detail)
               ? undefined
               : view.regions?.slice(0, 4).map((r) => ({ rect: r.rect, texto: r.text.slice(0, 220) })),
           ocr: ocr.slice(0, 1800),
@@ -685,6 +730,47 @@ async function runInvestigation(
   }
   const leaf = z.object({ document: z.string(), page: z.number().int().positive() })
   const toolsFor = (schedule: boolean) => [
+    tool({
+      ...limits,
+      name: 'anotar_evidencia',
+      description:
+        'Propón hasta seis marcas numeradas en el detallePropuesto de una lámina abierta, juntas en una sola llamada por pageKey. Usa discrepancia para el dato cuestionado, confirmar para dudas y referencia para una flecha de contexto.',
+      parameters: annotationInput,
+      execute: async ({ pageKey, marcas }) => {
+        charge()
+        const original = originals.get(pageKey)
+        if (!original?.drawing || !original.detail || pages.get(pageKey)?.blocked)
+          return correct(
+            'annotation_source',
+            'Usa la clave de un plano abierto con detallePropuesto o continúa sin marcas.',
+          )
+        if (original.proof) return { aviso: 'Ya hay marcas propuestas para esta vista.' }
+        const marks = proposals(original.anchors ?? [], marcas)
+        if (!marks)
+          return correct(
+            'annotation_bounds',
+            'Usa un rótulo válido o una zona dentro del recorte por marca, sin duplicados ni superposición.',
+          )
+        const proof = await annotatedImage(original.images.at(-1)!, marks)
+        if (!proof || size + proof.image.length > budget.characters) {
+          record('Sin anotaciones · se conserva el original para la verificación')
+          return { aviso: 'No hay espacio para marcas. Continúa con la lectura del original.' }
+        }
+        size += proof.image.length
+        original.proof = proof
+        record(
+          'Marcas propuestas para segunda lectura · ' + pages.get(pageKey)!.doc.code + ' · ' + marks.length,
+        )
+        return {
+          pageKey,
+          propuestas: marks.length,
+          aviso: original.anchors?.some((a) => a.layered)
+            ? 'Revisa que la nota, el resumen y la pregunta distingan las posiciones según el rótulo visible, aunque difiera de lo informado.'
+            : undefined,
+          estado: 'Pendientes de verificación visual. Cita esta clave en el borrador.',
+        }
+      },
+    }),
     geometryTool(
       charge,
       record,
@@ -1509,6 +1595,16 @@ async function runInvestigation(
           if (error) return correct('bounds', error)
           if (outcome === 'new') question = citeQuestion(question, selected, evidence)
         }
+        if (outcome === 'new') {
+          const conflict = draftConflict({ text: input.issue.text, subject, question })
+          if (conflict)
+            return correct(
+              'draft_scope',
+              'Revisa ' +
+                conflict +
+                '. Conserva una sola decisión ligada al relato y todos sus elementos. Redacta una oración continua sin punto y coma ni abreviaturas. Cita cada documento por su código. No añadas otra incidencia ni cambies el sector.',
+            )
+        }
         // Route only after all local checks, using the comparison's own source
         // order. A correction, an additional calculation or a manual selection
         // keeps high even when the final wording looks simple.
@@ -1595,12 +1691,16 @@ async function runInvestigation(
       name: 'RDI Facil',
       instructions:
         (focused ? openedInstructions : instructions(inlineHeight, inlineProperty)) +
+        '\nAntes de preparar_borrador, si hay una discrepancia visible en un plano con detallePropuesto, llama a anotar_evidencia sobre la clave que citarás. rotulosAnotables contiene [id,texto,x%,y%] en la ampliación. Comprueba la imagen y marca cada aparición cuestionada por separado aunque se repita. Prefiere el rótulo que abarque elemento y medida juntos, con zona=null. Solo si falta rótulo usa rotulo=null y zona relativa al recorte. Localiza cada texto brevemente por posición y dato literal sin deducir la identidad real. Omite coincidencias y ramales ajenos. Las marcas no son prueba.' +
+        '\nSi se pide identificar una pieza y comprobar su medida, ambas forman una decisión. Distingue el rótulo de la pieza real. Una identificación alternativa planteada por el profesional es una hipótesis. No la presentes como un hecho ni le pidas elegir la respuesta que se investiga. Comprueba cada indicación y su correspondencia en las vistas originales. Si faltan datos para ubicarla, indica qué referencia falta.' +
         '\nSi hay respuestasLicitacion, lee cada pregunta y respuesta oficial antes de concluir. Cita cada pageKey como used si incide o explica el descarte. Una pregunta del oferente no constituye una respuesta. Ante alcance incierto usa missing.' +
-        (inlineProperty
-          ? '\nPara dos fuentes y un solo atributo (' +
-            inlineProperty +
-            '), si el plano y la partida muestran valores inequívocos, llama directamente a preparar_borrador con comparison=null y dos fuentes used. En value escribe solo el código literal o el espesor con unidad. El servidor ejecuta el contraste. En note identifica el elemento, sector, partida y condiciones. Si falta detalle, amplía. Si hay más atributos o calificadores usa comparar_especificaciones.'
-          : '') +
+        (inlineProperty === 'diametro'
+          ? '\nDiámetro: si hay un valor inequívoco por fuente para el mismo atributo del plano y las especificaciones, el servidor los compara dentro de preparar_borrador. Tras las anotaciones usa comparison=null y dos fuentes used con value limitado a una cifra y unidad por fuente. En note distingue rótulo, destino de la flecha, ramal y artefacto, conservando las alternativas documentadas. La comparación numérica no determina la identidad del artefacto. Si hay varios diámetros aplicables, condiciones, medidas interiores o exteriores, usa comparar_especificaciones para cada atributo antes del borrador.'
+          : inlineProperty
+            ? '\nPara dos fuentes y un solo atributo (' +
+              inlineProperty +
+              '), si el plano y la partida muestran valores inequívocos, llama directamente a preparar_borrador con comparison=null y dos fuentes used. En value escribe solo el código literal o el espesor con unidad. El servidor ejecuta el contraste. En note identifica el elemento, sector, partida y condiciones. Si falta detalle, amplía. Si hay más atributos o calificadores usa comparar_especificaciones.'
+            : '') +
         (inlineProperty === 'espesor' && /recepci[oó]n|recibido|lleg[oó]/i.test(input.issue.text)
           ? ' Si los espesores coinciden, limita la conclusión a los dos documentos. Conserva la duda de terreno y la partida pendiente en la descripción. La conformidad del material recibido no se determina desde los PDF. Para clear deja pending vacío y conserva en question una sola pregunta formal de confirmación documental entre ¿ y ? por si el profesional decide emitir.'
           : '') +
@@ -1674,7 +1774,10 @@ async function runInvestigation(
     const initial = preload
       ? { emisionesIniciales: history(), catalogoInicial: await list(false) }
       : undefined
-    if (initial && !initialPair.length && !input.crop && !located(text) && !clarification) {
+    const checkScope = initial && !initialPair.length && !input.crop && !located(text) && !clarification
+    if (checkScope && measuredReference(text)) {
+      record('Lámina, elemento y medida indicados · comprobación directa en los originales')
+    } else if (checkScope) {
       const excerpts: string[] = []
       for (const [i, row] of initial.catalogoInicial.entries()) {
         const snippets = row.coincidencias.map((h) => h.snippet)
@@ -1885,11 +1988,23 @@ async function runInvestigation(
       .filter((o): o is Original => !!o)
     // Show excluded replies to the independent reader as context too.
     const exclusions = [...tenderKeys].filter((k) => !usedKeys.includes(k)).map((k) => originals.get(k)!)
+    return confirmProposal({
+      result,
+      inputs,
+      exclusions,
+      calculations,
+      effort: diagnostic.verificationEffort,
+    })
+  }
+
+  async function confirmProposal(packet: ReviewPacket): Promise<Finding> {
+    const { result, inputs, exclusions, calculations, effort } = packet
     diagnostic.stage = 'verification'
-    const effort = diagnostic.verificationEffort
+    diagnostic.verificationEffort = effort
     record(
       'Segunda lectura independiente de los respaldos · esfuerzo ' + (effort === 'medium' ? 'medio' : 'alto'),
     )
+    let awaitingVerdict = true
     try {
       const verdict = await timer.measure('Segunda lectura', () =>
         verify(
@@ -1905,7 +2020,14 @@ async function runInvestigation(
           exclusions,
         ),
       )
-      if (verdict.resolution === 'needs_context' && verdict.candidates.length >= 2) {
+      awaitingVerdict = false
+      if (
+        !verdict.rejection &&
+        verdict.evidence === 'missing' &&
+        verdict.resolution === 'needs_context' &&
+        !verdict.requestRequired &&
+        verdict.candidates.length >= 2
+      ) {
         diagnostic.rejection('review_context')
         record('La segunda lectura requiere precisar el elemento')
         const prompt = contextQuestion(
@@ -1921,15 +2043,31 @@ async function runInvestigation(
           )
         return clarify(prompt, actions)
       }
-      if (accepted(result, verdict)) {
+      const objection = reviewIssue(result, verdict)
+      if (!objection) {
         if (result.outcome === 'new') record('Diferencia confirmada · definición pendiente del responsable')
         record('Segunda lectura concordante')
         const sources = attachDetails(result, inputs, verdict)
         const count = sources.filter((s) => s.attached).length
         if (count) record(count === 1 ? 'Recorte del plano adjunto' : count + ' recortes de planos adjuntos')
         for (const [i, source] of sources.filter((s) => s.kind === 'used').entries()) {
+          if (inputs[i]?.proof)
+            record(
+              source.annotations?.length
+                ? 'Marcas verificadas · ' + source.code + ' · ' + source.annotations.length
+                : 'Marcas omitidas por falta de confirmación visual · ' + source.code,
+            )
           if (inputs[i]?.detail && !source.attached)
-            record('Recorte sin confirmación visual · ' + source.code + ' · pág. ' + source.page)
+            record(
+              [
+                'Recorte sin confirmación visual',
+                source.code,
+                'pág. ' + source.page,
+                verdict.detailWarnings?.[i + 1],
+              ]
+                .filter(Boolean)
+                .join(' · '),
+            )
         }
         if (result.outcome === 'new') {
           const rules = await timer.measure('Prelación documental', () =>
@@ -1945,6 +2083,7 @@ async function runInvestigation(
         }
         return {
           ...result,
+          actions,
           sources,
           verified: true,
           ...(requiresHeight(input.issue.text) && inputs.some((o) => o.drawing)
@@ -1952,31 +2091,31 @@ async function runInvestigation(
             : {}),
         }
       }
-      diagnostic.rejection(
-        verdict.rejection ??
-          (!verdict.soundCalculation
-            ? 'review_calculation'
-            : !verdict.coversScope
-              ? 'review_scope'
-              : !verdict.faithful
-                ? 'review_fidelity'
-                : verdict.readings.some((r) => !r.supported)
-                  ? 'review_support'
-                  : 'review_outcome'),
-      )
+      diagnostic.rejection(objection.kind)
       record('Discrepancia en la segunda lectura')
       return hold(
         result.sources,
         actions,
-        (publicText(verdict.reason).slice(0, 420) || 'Contrasta los datos del detalle con el original.') +
-          ' Referencia ' +
-          diagnostic.ref +
-          '.',
+        objection.message + ' Referencia ' + diagnostic.ref + '.',
+        'disagreement',
       )
     } catch (error) {
-      const failure = diagnostic.failure(signal.aborted ? new AnalysisLimit('durationMs') : error)
-      record('No se pudo completar la segunda lectura')
-      return hold(result.sources, actions, failure.message)
+      const cause = signal.aborted ? new AnalysisLimit('durationMs') : error
+      if (awaitingVerdict && diagnostic.canRetryVerification(cause)) review.suspend?.(packet)
+      const failure = diagnostic.failure(cause)
+      const timedOut =
+        failure instanceof AnalysisLimit &&
+        (failure.limit === 'verificationMs' || failure.limit === 'durationMs')
+      record(timedOut ? 'Tiempo agotado en la segunda lectura' : 'No se pudo completar la segunda lectura')
+      const message =
+        failure instanceof AnalysisLimit && failure.limit === 'durationMs'
+          ? 'Se alcanzó el límite total de ' +
+            budget.durationMs / 1000 +
+            ' segundos. Referencia ' +
+            diagnostic.ref +
+            '.'
+          : failure.message
+      return hold(result.sources, actions, message, timedOut ? 'timeout' : 'interrupted')
     }
   }
 }

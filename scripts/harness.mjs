@@ -188,8 +188,18 @@ export function controls(p) {
   }
   const field = (name) => p.getByLabel(name, { exact: true })
   const finish = async () => {
+    await btn('Exportar PDF').waitFor()
+    assert.equal(await btn(/^(Devolver a|Cerrar sin emitir|Descartar borrador)/).count(), 0)
     await click('Exportar PDF')
-    await click('Confirmar emisión')
+    const dialog = p.locator('dialog')
+    const confirm = dialog.getByRole('button', { name: 'Confirmar emisión' })
+    await confirm.waitFor()
+    assert(await confirm.isDisabled())
+    await dialog.getByRole('combobox', { name: /Prioridad/ }).selectOption('Media')
+    assert(await confirm.isDisabled())
+    await dialog.getByLabel(/Fecha requerida de respuesta/).fill('2027-02-20')
+    assert(await confirm.isEnabled())
+    await confirm.click()
     await p.locator('dialog canvas').first().waitFor({ state: 'visible' })
     await click('Cerrar')
   }

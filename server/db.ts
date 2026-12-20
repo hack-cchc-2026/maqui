@@ -34,6 +34,7 @@ const roots = globalThis as typeof globalThis & {
   rdifNotices?: ReturnType<typeof startNotices>
 }
 export const signatureMailer = () => roots.rdifNotices
+export const sendsIssuedPdf = () => !!signatureMailer() && process.env.RDIF_ISSUE_EMAIL === '1'
 export const localQuery =
   (tx: Transaction): Query =>
   async <T>(sql: string, params?: Parameters<Query>[1]) =>
@@ -66,8 +67,10 @@ async function initLocal() {
     await db.exec(await readFile(join(process.cwd(), 'migrations', '004_templates.sql'), 'utf8'))
     await db.exec(await readFile(join(process.cwd(), 'migrations', '005_document_pages.sql'), 'utf8'))
     await db.exec(await readFile(join(process.cwd(), 'migrations', '007_local_document_index.sql'), 'utf8'))
+    await db.exec(await readFile(join(process.cwd(), 'migrations', '009_local_closed_records.sql'), 'utf8'))
     if (accounts()) {
       await db.exec(await readFile(join(process.cwd(), 'migrations', '008_signature_notices.sql'), 'utf8'))
+      await db.exec(await readFile(join(process.cwd(), 'migrations', '010_task_notices.sql'), 'utf8'))
       const mail = mailSettings()
       if (mail)
         roots.rdifNotices = startNotices(

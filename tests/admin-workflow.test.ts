@@ -33,7 +33,11 @@ const start = async (role: Role = 'admin') =>
   (await request(role, 'split', { text, requestId: crypto.randomUUID() })).ids![0]
 const get = (w: ResponseData, id = w.focus) => w.rdis.find((r) => r.id === id)!
 async function step(role: Role, r: Rdi, action: string, body: object = {}) {
-  return get(await request(role, action, { id: r.id, state: r.state, version: r.version, ...body }), r.id)
+  const fields = action === 'issue' ? { emission: { priority: 'Alta', required: '2027-02-20' } } : {}
+  return get(
+    await request(role, action, { id: r.id, state: r.state, version: r.version, ...fields, ...body }),
+    r.id,
+  )
 }
 const edit = (role: Role, r: Rdi, question: string) =>
   step(role, r, 'save', { content: { ...r.content, question } })
@@ -96,6 +100,7 @@ test('La derivación es atómica, conserva al autor e incorpora solo la propuest
   const input = {
     ...admin,
     action: 'issue',
+    emission: { priority: 'Alta', required: '2027-02-20' },
     id: final.id,
     state: final.state,
     version: final.version,

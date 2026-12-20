@@ -1,7 +1,8 @@
+import { emissionFields } from './form-input'
 import { displayRevision } from '../lib/revision'
 import { isDeepStrictEqual } from 'node:util'
 import type { Content, Doc, Event, Issue, Member, Rdi, Role, State, Source, Crop } from '../lib/types'
-import { needsReferral, officePrepares } from '../lib/types'
+import { canCloseRdi, canReturnRdi, needsReferral, officePrepares } from '../lib/types'
 import { allowed, ensure, type Action } from './input'
 
 /** Las demás etapas no habilitan una firma. */
@@ -197,7 +198,7 @@ export function advance(r: Rdi, by: Member, input: Action, issue: Issue, folio?:
       break
     }
     case 'return':
-      allowed(reviewer)
+      allowed(canReturnRdi(state))
       next.state = fromAdmin && by.role === 'admin' ? 'office' : 'returned'
       log('Devolución', input.reason)
       break
@@ -228,6 +229,7 @@ export function advance(r: Rdi, by: Member, input: Action, issue: Issue, folio?:
       )
       break
     case 'close':
+      allowed(canCloseRdi(state))
       next.state = 'closed'
       log('Cierre', input.reason)
       break
@@ -263,9 +265,18 @@ export function advance(r: Rdi, by: Member, input: Action, issue: Issue, folio?:
         'Falta la firma final de esta versión.',
       )
       ensure(!r.alerts.length, 'Cambió una fuente. Compara las revisiones antes de emitir.')
+      ensure(
+        emissionFields.safeParse(input.emission).success,
+        'Completa la prioridad y la fecha requerida de respuesta.',
+        422,
+      )
       next.state = 'issued'
       next.folio = folio
       log('Emisión')
+      next.events.at(-1)!.emission = {
+        ...input.emission,
+        ...(r.additionalPrecedence && { precedence: r.additionalPrecedence }),
+      }
       next.issuedAt = next.updatedAt
       break
   }

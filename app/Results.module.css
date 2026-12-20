@@ -272,6 +272,18 @@
   max-height: 400px;
   object-fit: contain;
 }
+.annotation {
+  display: block;
+  text-align: left;
+  color: var(--ink);
+  font-size: 13px;
+  line-height: 1.45;
+  padding: 4px 14px 8px;
+  overflow-wrap: anywhere;
+}
+.annotation b {
+  margin-right: 6px;
+}
 .detailFooter {
   display: block;
   border-top: 1px solid var(--line);

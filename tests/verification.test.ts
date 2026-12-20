@@ -3,9 +3,12 @@ import assert from 'node:assert/strict'
 import OpenAI from 'openai'
 import { createCanvas, loadImage } from '@napi-rs/canvas'
 import { reviewImage, reviewImages } from '../server/review-image'
+import { annotationAnchors, proposals, annotatedImage } from '../server/annotations'
+import { framedSource } from '../lib/evidence'
 import {
   missingAlternatives,
   accepted,
+  reviewIssue,
   attachDetails,
   hold,
   omittedScope,
@@ -25,6 +28,7 @@ import { canUseSchedule } from '../server/dimensions'
 import { changedPendingActivity, receiptAgreement } from '../server/draft-wording'
 import { reviewEffort } from '../server/review-effort'
 import { LunaDiagnostics } from '../server/luna-diagnostics'
+import { spatialIndex } from '../server/regions'
 import { searchPrecedence } from '../server/precedence'
 import { precedenceNote } from '../lib/precedence'
 import { evidenceGroups } from '../lib/evidence'
@@ -47,12 +51,27 @@ const verdict: Verdict = {
   faithful: true,
   candidates: [],
   soundCalculation: true,
-  readings: [{ source: 1, supported: true }],
+  readings: [{ source: 1, observed: 'Lectura de prueba de la fuente 1', supported: true, objection: null }],
   reason: '',
 }
 test('Una segunda lectura incompleta, contradictoria o con alcance reducido no cierra una ficha', () => {
   assert.ok(accepted(sample, verdict))
+  const ok = verdict.readings[0]
+  const objection = {
+    claim: 'Dos ramales de 50 mm',
+    problem: 'La segunda indicación corresponde al colector.',
+  }
+  const blocked = { ...verdict, readings: [{ ...ok, supported: false, objection }] }
+  assert.equal(reviewIssue(sample, blocked)?.kind, 'review_support')
+  assert.match(reviewIssue(sample, blocked)!.message, /X · pág. 2.*Dos ramales de 50 mm.*colector/)
+  const two = { ...sample, sources: [...sample.sources, { ...sample.sources[0], code: 'Y' }] }
+  assert.equal(accepted(two, { ...verdict, readings: [ok, ok] }), false)
+  assert.ok(accepted(two, { ...verdict, readings: [{ ...ok, source: 2 }, ok] }))
   for (const invalid of [
+    { reason: 'Existe una objeción pendiente.' },
+    { readings: [{ ...ok, observed: ' ' }] },
+    { readings: [{ ...ok, objection }] },
+    { readings: [{ ...ok, supported: false }] },
     { evidence: 'ambiguous' as const },
     { evidence: 'conflict' as const },
     { coversScope: false },
@@ -60,8 +79,21 @@ test('Una segunda lectura incompleta, contradictoria o con alcance reducido no c
     { candidates: ['A', 'B'] },
     { soundCalculation: false },
     { readings: [] },
-    { readings: [{ source: 2, supported: true }] },
-    { readings: [{ source: 1, supported: false }] },
+    {
+      readings: [
+        { source: 2, observed: 'Lectura de prueba de la fuente 2', supported: true, objection: null },
+      ],
+    },
+    {
+      readings: [
+        {
+          source: 1,
+          observed: 'Lectura de prueba de la fuente 1',
+          supported: false,
+          objection: { claim: 'Medida asignada', problem: 'La cota corresponde al elemento vecino.' },
+        },
+      ],
+    },
   ])
     assert.ok(!accepted(sample, { ...verdict, ...invalid }))
   const partial = hold(sample.sources, ['Vista'], 'Comprobar')
@@ -70,6 +102,17 @@ test('Una segunda lectura incompleta, contradictoria o con alcance reducido no c
   assert.equal(partial.sources[0].page, 2)
   assert.equal(partial.question, '')
   assert.ok(!JSON.stringify(partial).includes('Texto provisional'))
+  for (const [reason, label] of [
+    ['timeout', /tiempo/],
+    ['disagreement', /difieren/],
+    ['interrupted', /interrumpió/],
+  ] as const) {
+    const stopped = hold(sample.sources, [], 'Motivo', reason)
+    assert.equal(stopped.outcome, 'review')
+    assert.match(stopped.subject!, label)
+    assert.equal(stopped.sources[0].kind, 'consulted')
+    assert.ok(!stopped.verified)
+  }
 })
 test('El verificador recibe la evidencia original, sin clave privada de archivo ni estado anterior', async () => {
   // El borde de una cota puede ser un solo píxel casi blanco.
@@ -104,18 +147,24 @@ test('El verificador recibe la evidencia original, sin clave privada de archivo 
   const edge = canvas.toDataURL('image/png')
   assert.equal(await reviewImage(edge), edge)
   const page = { images: [full], native: 'Lectura independiente', ocr: 'Lectura óptica' }
+  let votes: { source: number; number: number; correct: boolean; obstacle: string }[] = []
   const client = new OpenAI({
     apiKey: 'test',
     fetch: async (_url, init) => {
       const body = JSON.parse(String(init?.body))
       assert.equal(body.store, false)
       assert.equal(body.reasoning.effort, 'high')
+      assert.equal(new Headers(init?.headers).get('x-stainless-timeout'), '75')
       assert.equal(body.tools, undefined)
       assert.equal(body.text.format.type, 'json_schema')
       assert.match(JSON.stringify(body.input), /Lectura independiente/)
       assert.doesNotMatch(JSON.stringify(body.input), /docId|outcome/)
       const parts = body.input[0].content
       const claims = JSON.parse(parts.at(-1).text).claims
+      const props = body.text.format.schema.properties
+      assert.ok(props.readings.items.required.includes('observed'))
+      assert.ok(props.readings.items.required.includes('objection'))
+      const detail = JSON.parse(parts[0].text).observation
       const images = parts.filter((p: { type: string }) => p.type === 'input_image')
       const shared = claims.length === 2 && claims[1].note === 'Cuerpo'
       const tender = JSON.stringify(parts).includes('respuestaLicitacionDescartada')
@@ -123,7 +172,12 @@ test('El verificador recibe la evidencia original, sin clave privada de archivo 
         assert.match(body.instructions, /coversScope=false/)
         assert.match(JSON.stringify(parts), /rectifica/)
       }
-      assert.equal(images.length, shared ? 1 : claims.length + Number(tender))
+      if (props.annotations) {
+        assert.equal(images.length, 3)
+        assert.equal(images[1].image_url, full)
+        assert.notEqual(images[2].image_url, full)
+        assert.match(parts.at(-3).text, /copiaAnotada/)
+      } else assert.equal(images.length, shared ? 1 : claims.length + Number(tender))
       assert.equal(images[0].image_url, trimmed)
       assert.equal(images[0].detail, 'high')
       assert.equal(JSON.stringify(parts).includes('mismaPaginaEImagenQue'), shared)
@@ -138,7 +192,29 @@ test('El verificador recibe la evidencia original, sin clave privada de archivo 
             content: [
               {
                 type: 'output_text',
-                text: JSON.stringify(tender ? { ...verdict, coversScope: false } : verdict),
+                text: JSON.stringify(
+                  props.details
+                    ? {
+                        ...verdict,
+                        ...(props.annotations ? { annotations: votes } : {}),
+                        details:
+                          detail === 'Duplicado'
+                            ? [
+                                { source: 1, legible: true, obstacle: '' },
+                                { source: 1, legible: false, obstacle: 'Corte parcial' },
+                              ]
+                            : [
+                                {
+                                  source: 1,
+                                  legible: detail === 'Completo',
+                                  obstacle: detail === 'Completo' ? '' : 'Falta la flecha.',
+                                },
+                              ],
+                      }
+                    : tender
+                      ? { ...verdict, coversScope: false }
+                      : verdict,
+                ),
               },
             ],
           },
@@ -163,6 +239,90 @@ test('El verificador recibe la evidencia original, sin clave privada de archivo 
     [{ ...page, native: 'Se rectifica el detalle según la aclaración.' }],
   )
   assert.equal(accepted(sample, disputed), false)
+  const detail = { ...page, detail: [0.2, 0.3, 0.3, 0.2] as [number, number, number, number] }
+  const anchors = annotationAnchors(
+    [0.25, 0.39].flatMap((x) => [
+      { x, y: 0.36, text: 'Desc. WC', w: 0.04, h: 0.01 },
+      { x, y: 0.375, text: '40 mm', w: 0.03, h: 0.01 },
+    ]),
+    detail.detail,
+    'WC 40 mm',
+  ).filter((a) => a.text.includes('WC'))
+  assert.equal(anchors.length, 2)
+  assert.notDeepEqual(anchors[0].rect, anchors[1].rect)
+  const layered = annotationAnchors(
+    [
+      { x: 0.25, y: 0.36, text: 'Desc. WC', w: 0.04, h: 0.01 },
+      { x: 0.25, y: 0.375, text: '40 mm', w: 0.03, h: 0.01 },
+      { x: 0.251, y: 0.352, text: 'Desc. Lo', w: 0.036, h: 0.009 },
+    ],
+    detail.detail,
+    'WC 40 mm',
+  )
+  assert.equal(layered.filter((a) => a.layered).length, 1)
+  assert.ok(layered.every((a) => !a.text.includes('WC')))
+  assert.ok(layered[0].rect[1] < anchors[0].rect[1])
+  assert.equal(
+    attachDetails(sample, [{ ...detail, anchors: layered }], { ...verdict, visibleDetails: [1] })[0].marks,
+    undefined,
+  )
+  const args = anchors.map((a) => ({
+    tipo: 'discrepancia' as const,
+    rotulo: a.id,
+    zona: null,
+    texto: a.text,
+  }))
+  assert.equal(proposals(anchors, [args[0], args[0]]), undefined)
+  assert.equal(
+    proposals(anchors, [{ ...args[0], rotulo: null, zona: { x: 0.97, y: 0, ancho: 0.2, alto: 0.1 } }]),
+    undefined,
+  )
+  const proof = await annotatedImage(full, proposals(anchors, args)!)
+  assert.ok(proof)
+  const marked = { ...detail, images: [full, full], proof }
+  const a = { source: 1, number: 1, correct: true, obstacle: '' },
+    b = { ...a, number: 2 }
+  for (const candidate of [
+    [a, b],
+    [a],
+    [a, a],
+    [a, { ...b, correct: false }],
+    [a, { ...b, obstacle: 'Tapa el rótulo' }],
+    [a, b, { ...b, source: 2 }],
+  ]) {
+    votes = candidate
+    const review = await verify(
+      client,
+      'test',
+      new AbortController().signal,
+      'Completo',
+      sample,
+      [marked],
+      [],
+      prepare,
+    )
+    const [s] = attachDetails(sample, [marked], review)
+    assert.ok(s.attached)
+    assert.equal(s.marks, undefined)
+    assert.deepEqual(s.annotations, candidate.length === 2 && candidate[1] === b ? proof.items : undefined)
+    assert.equal(framedSource({ ...s, manualRect: detail.detail }).annotations, undefined)
+    assert.equal(attachDetails(sample, [marked], { ...review, faithful: false })[0].attached, undefined)
+  }
+  for (const observation of ['Completo', 'Parcial', 'Duplicado']) {
+    const review = await verify(
+      client,
+      'test',
+      new AbortController().signal,
+      observation,
+      sample,
+      [detail],
+      [],
+      prepare,
+    )
+    assert.ok(accepted(sample, review))
+    assert.equal(!!attachDetails(sample, [detail], review)[0].attached, observation === 'Completo')
+    if (observation === 'Parcial') assert.equal(review.detailWarnings?.[1], 'Falta la flecha.')
+  }
   for (const samePage of [true, false]) {
     const second = {
       ...sample.sources[0],
@@ -185,6 +345,18 @@ test('El verificador recibe la evidencia original, sin clave privada de archivo 
   assert.equal(page.images[0], full)
 })
 test('Alcance, referencias públicas y ranking por especialidad y prelación', async () => {
+  const rowsByFixture = [
+    [0.38, 0.42, 50],
+    [0.58, 0.32, 50],
+    [0.41, 0.51, 100],
+  ].flatMap(([x, y, n]) => [
+    { text: 'Desc. WC', x, y, w: 0.03 },
+    { text: n + ' mm', x, y: y + 0.012 },
+  ])
+  const group = spatialIndex(rowsByFixture, [], 'Confirmar diámetro de dos descargas de WC')
+  assert.ok(group.focus)
+  assert.deepEqual(group.detailRows(group.focus), rowsByFixture)
+  assert.equal(spatialIndex(rowsByFixture, [], 'Consultar el largo del pasamanos').focus, undefined)
   assert.equal(publicText('En lámina A-02 (p3_fedc123456).'), 'En lámina A-02.')
   assert.ok(omittedScope('oficina y baño', '¿Qué tipo se instala en baño?'))
   assert.ok(!omittedScope('oficina y baño', '¿Qué tipo se instala en oficina y baño?'))
@@ -306,13 +478,36 @@ test('Un conflicto legible sin solución conocida permite solicitar definición,
   assert.ok(!changedPendingActivity(text + ' El pedido está detenido.', 'El pedido está detenido.'))
   assert.ok(!accepted(f, { ...v, resolution: 'needs_context' }))
   assert.ok(!accepted(f, { ...v, evidence: 'ambiguous' }))
-  assert.ok(!accepted(f, { ...v, readings: [{ source: 1, supported: false }] }))
+  assert.ok(
+    !accepted(f, {
+      ...v,
+      readings: [
+        {
+          source: 1,
+          observed: 'Lectura de prueba de la fuente 1',
+          supported: false,
+          objection: { claim: 'Medida asignada', problem: 'La cota corresponde al elemento vecino.' },
+        },
+      ],
+    }),
+  )
 })
 
 test('La comparación nominal adapta el esfuerzo sin alterar fuentes ni omitir alternativas', async () => {
   assert.equal(simpleProperty('Comparar códigos de interruptores'), 'codigo')
   assert.equal(simpleProperty('Otro espesor de la cubierta'), 'espesor')
   assert.equal(simpleProperty('Comparar espesor y material'), undefined)
+  assert.equal(
+    simpleProperty(
+      'En el plano AS 2 de 2 dos descargas de WC salen acotadas como diámetro 40 mm. Confirmar si corresponden a lavamanos o WC y revisar el diámetro de PVC.',
+    ),
+    'diametro',
+  )
+  assert.equal(simpleProperty('Diámetro exterior del tubo'), undefined)
+  assert.equal(simpleProperty('Diámetro mínimo del tubo'), undefined)
+  assert.equal(literalProperty('diametro', 'Ø 40 mm'), '40 mm')
+  for (const v of ['40', '110 mm o 40 mm', 'mínimo 40 mm', 'DN 40', '0 mm', '40 ± 2 mm'])
+    assert.equal(literalProperty('diametro', v), undefined)
   assert.equal(literalProperty('codigo', '3/32'), '3/32')
   assert.equal(literalProperty('espesor', '9,5 mm'), '9,5 mm')
   assert.equal(literalProperty('espesor', 'mínimo 9 mm'), undefined)
@@ -403,8 +598,21 @@ test('La comparación nominal adapta el esfuerzo sin alterar fuentes ni omitir a
               text: JSON.stringify({
                 ...verdict,
                 readings: [
-                  { source: 1, supported: true },
-                  { source: 2, supported: false },
+                  {
+                    source: 1,
+                    observed: 'Lectura de prueba de la fuente 1',
+                    supported: true,
+                    objection: null,
+                  },
+                  {
+                    source: 2,
+                    observed: 'Lectura de prueba de la fuente 2',
+                    supported: false,
+                    objection: {
+                      claim: 'Medida asignada',
+                      problem: 'La cota corresponde al elemento vecino.',
+                    },
+                  },
                 ],
               }),
             },

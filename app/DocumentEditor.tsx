@@ -4,18 +4,106 @@ import { disciplines, documentTypes } from '../lib/catalog'
 import { seriesState } from '../lib/document-edit'
 import { displayRevision } from '../lib/revision'
 import { MAX_DOCUMENT_PAGES } from '../lib/document-limits'
-import type { Doc } from '../lib/types'
+import type { Doc, ClosedRecord } from '../lib/types'
+import { when, Modal } from './common'
 import css from './Documents.module.css'
+
+export function ClosedRows({
+  records,
+  remove,
+}: {
+  records: ClosedRecord[]
+  remove: (record: ClosedRecord) => void
+}) {
+  return records.map((record) => (
+    <div className="listrow" key={record.issueId}>
+      <span className="grow">
+        <b>{record.subject}</b>
+        <small>
+          {record.author} · {record.rdiId ? 'Cierre' : 'Creación'} {when(record.date)}
+        </small>
+      </span>
+      <button type="button" className="link danger-link" onClick={() => remove(record)}>
+        <Trash2 aria-hidden /> Eliminar registro
+      </button>
+    </div>
+  ))
+}
+
+export function ConfirmRemoval({
+  record,
+  docs,
+  busy,
+  close,
+  confirm,
+  children,
+}: {
+  record: ClosedRecord
+  docs: Doc[]
+  busy: boolean
+  close: () => void
+  confirm: () => void
+  children: React.ReactNode
+}) {
+  const refs = docs.filter((d) => record.revisions.includes(d.id))
+  return (
+    <Modal
+      title={record.rdiId ? 'Eliminar RDI cerrada' : 'Eliminar investigación cerrada'}
+      close={() => {
+        if (!busy) close()
+      }}
+    >
+      {children}
+      <fieldset className={css.edit} disabled={busy}>
+        <div>
+          <strong>{record.subject}</strong>
+          <small>
+            {record.author} · {record.rdiId ? 'Cierre' : 'Creación'} {when(record.date)}
+          </small>
+        </div>
+        <p>
+          {record.rdiId
+            ? 'Se eliminarán la ficha, todas sus versiones, las firmas internas, el historial y la investigación de origen.'
+            : 'Se eliminarán la observación, la investigación y sus resultados.'}{' '}
+          Esta acción no se puede deshacer.
+        </p>
+        {refs.length > 0 && (
+          <div>
+            <strong>Documentos que se conservarán</strong>
+            <p>{refs.map((d) => d.code + ' · Rev. ' + displayRevision(d.rev)).join(' / ')}</p>
+            <small>
+              Solo se retirarán las referencias de este registro. Si otra ficha o investigación usa un PDF,
+              seguirá protegido.
+            </small>
+          </div>
+        )}
+        <div className={css.editActions}>
+          <button type="button" autoFocus className="secondary" onClick={close}>
+            Cancelar
+          </button>
+          <button type="button" className={'primary ' + css.delete} onClick={confirm}>
+            <Trash2 aria-hidden />
+            Eliminar registro definitivamente
+          </button>
+        </div>
+      </fieldset>
+    </Modal>
+  )
+}
 
 export function DocumentEditor({
   doc,
   docs,
+  records,
+  removeRecord,
   busy,
   close,
   submit,
 }: {
   doc: Doc
   docs: Doc[]
+  records: ClosedRecord[]
+  removeRecord: (record: ClosedRecord) => void
   busy: boolean
   close: () => void
   submit: (action: 'editDocument' | 'deleteDocument', body: FormData | Record<string, unknown>) => void
@@ -25,6 +113,7 @@ export function DocumentEditor({
   const [removing, remove] = useState(false)
   const [replacement, setReplacement] = useState<File>()
   const other = docs.filter((d) => d.code === doc.code && d.id !== doc.id)
+  const linked = records.filter((record) => record.revisions.includes(doc.id))
   const label = doc.code + ' · Rev. ' + displayRevision(doc.rev)
   return (
     <>
@@ -132,31 +221,46 @@ export function DocumentEditor({
           }}
         >
           <fieldset className={css.edit} disabled={busy}>
-            <strong>¿Eliminar {label}?</strong>
-            <span>{doc.title}</span>
-            <span>Se eliminarán esta revisión y su PDF de la obra. Esta acción no se puede deshacer.</span>
-            {doc.current && other.length > 0 && (
-              <label className="field">
-                Revisión que quedará vigente
-                <select name="promote" required defaultValue="">
-                  <option value="">Selecciona una revisión</option>
-                  {other.map((d) => (
-                    <option key={d.id} value={d.id}>
-                      {displayRevision(d.rev)} · {d.title}
-                    </option>
-                  ))}
-                </select>
-              </label>
+            {linked.length > 0 ? (
+              <>
+                <strong>{label} tiene registros cerrados vinculados</strong>
+                <span>Revisa cada registro antes de eliminarlo. El PDF se elimina en otro paso.</span>
+                <ClosedRows records={linked} remove={removeRecord} />
+                <button type="button" className="secondary" onClick={() => remove(false)}>
+                  Volver
+                </button>
+              </>
+            ) : (
+              <>
+                <strong>¿Eliminar {label}?</strong>
+                <span>{doc.title}</span>
+                <span>
+                  Se eliminarán esta revisión y su PDF de la obra. Esta acción no se puede deshacer.
+                </span>
+                {doc.current && other.length > 0 && (
+                  <label className="field">
+                    Revisión que quedará vigente
+                    <select name="promote" required defaultValue="">
+                      <option value="">Selecciona una revisión</option>
+                      {other.map((d) => (
+                        <option key={d.id} value={d.id}>
+                          {displayRevision(d.rev)} · {d.title}
+                        </option>
+                      ))}
+                    </select>
+                  </label>
+                )}
+                <div className={css.editActions}>
+                  <button type="button" className="secondary" onClick={() => remove(false)}>
+                    Volver
+                  </button>
+                  <button className={'primary ' + css.delete}>
+                    <Trash2 />
+                    Eliminar definitivamente
+                  </button>
+                </div>
+              </>
             )}
-            <div className={css.editActions}>
-              <button type="button" className="secondary" onClick={() => remove(false)}>
-                Volver
-              </button>
-              <button className={'primary ' + css.delete}>
-                <Trash2 />
-                Eliminar definitivamente
-              </button>
-            </div>
           </fieldset>
         </form>
       )}

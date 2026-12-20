@@ -43,7 +43,10 @@ export async function seed(q: Query, storage?: Scope['storage'], ids: Record<Rol
   r.content.question = '¿Qué trazado del ducto de ventilación debe considerarse en el cruce con la viga V-12?'
   r.content.pending = 'Definición del trazado.'
   r.signatures = [event(actors.office, 1, 'Firma'), event(actors.admin, 1, 'Firma')]
-  r.events.push(...r.signatures, event(actors.admin, 1, 'Emisión'))
+  r.events.push(...r.signatures, {
+    ...event(actors.admin, 1, 'Emisión'),
+    emission: { priority: 'Media', required: '2027-02-15' },
+  })
   r.state = 'issued'
   r.folio = 'RDI-014'
   r.issuedAt = r.updatedAt = r.events.at(-1)!.at

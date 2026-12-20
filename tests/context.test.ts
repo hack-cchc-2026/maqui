@@ -1,12 +1,12 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import { PDFDocument } from 'pdf-lib'
-import { contextQuestion, localScope, located, rememberAnswer } from '../server/context'
+import { contextQuestion, localScope, located, measuredReference, rememberAnswer } from '../server/context'
 import { investigate } from '../server/luna'
 import { retrieval } from '../server/retrieval'
 import { enrich, technicalTerms, answerMatch } from '../server/technical-index'
 import { simpleProperty } from '../server/nominal'
-import { split } from '../server/topics'
+import { split, draftConflict } from '../server/topics'
 
 test('Las alternativas deben estar en las fuentes y distinguir elementos completos', () => {
   const pages = ['V10 patio - 90 cm', 'V2 interior - 95 cm']
@@ -36,6 +36,67 @@ test('La consecuencia y la respuesta conservan una sola observación entre espec
     }
   assert.equal(split('Hay dos diámetros. Además hay una fuga en la cocina.').length, 2)
   assert.equal(split('El ramal de la oficina difiere. Es el de la cocina.').length, 2)
+  for (const prefix of ['Dos', 'En el plano IS 3 de 4 dos']) {
+    for (const sep of ['. ', ', ', '\n', '; ']) {
+      const text =
+        prefix +
+        ' descargas de WC indican 50 mm' +
+        sep +
+        'Confirmar si corresponden a lavamanos o WC y revisar su diámetro.'
+      assert.deepEqual(
+        split(text).map((t) => t.text),
+        [text],
+      )
+      for (const page of ['p.', 'pag.', 'pág.', 'pp.', 'sec.']) {
+        const question =
+          '¿Qué diámetro corresponde a las descargas de W.C. en la lám. IS-03 según EE.TT. ' + page + ' 14?'
+        assert.equal(draftConflict({ text, subject: 'Diámetros de descarga', question }), undefined)
+      }
+    }
+  }
+  assert.equal(
+    split('La tubería tiene 50 mm. Confirmar su diámetro. Además hay una fuga en la cocina.').length,
+    2,
+  )
+  assert.equal(split('La descarga indica 50 mm. Revisar el enchufe del baño.').length, 2)
+  for (const label of [
+    '«Desc. WC»',
+    '"Conex. AF"',
+    '“Alim. AC”',
+    'Desc. WC',
+    'Desc. de WC',
+    '«Vent. sanitaria»',
+  ]) {
+    const question = '¿Se confirma el artefacto rotulado ' + label + ' y el diámetro de su ramal?'
+    assert.deepEqual(
+      split(question).map((t) => t.text),
+      [question],
+    )
+    assert.equal(split(question + ' ¿Qué ancho tiene la puerta?').length, 2)
+  }
+  for (const question of [
+    '¿Qué diámetro de P.V.C. corresponde a estas descargas (IS-03, p. 1; EE. TT., sec. 3.2)?',
+    '¿Qué diámetro se confirma para ambas descargas (EE.TT., pág. 14; IS-03, pág. 1)?',
+    '¿Qué diámetro corresponde al ramal según la lám. 2 (diám. 50 mm; 75 mm según la especificación)?',
+  ])
+    assert.deepEqual(
+      split(question).map((t) => t.text),
+      [question],
+    )
+  assert.equal(split('¿Qué diámetro aplica al colector; qué altura se exige para la reja?').length, 2)
+  assert.equal(split('La ventana V3 está fisurada. Confirmar si la ventana V4 está fisurada.').length, 2)
+  assert.equal(
+    draftConflict({ text: 'Vano V1', subject: 'Ancho', question: '¿Qué ancho tiene la ventana V2?' }),
+    'los códigos de los elementos',
+  )
+  assert.equal(
+    draftConflict({
+      text: 'Descargas',
+      subject: 'Diámetro',
+      question: '¿Qué diámetro aplica? ¿Qué pendiente se exige?',
+    }),
+    'la pregunta',
+  )
 })
 
 test('Una ambigüedad documental detiene la investigación antes de producir un borrador', async () => {
@@ -143,6 +204,20 @@ test('Una ambigüedad documental detiene la investigación antes de producir un 
 })
 
 test('Separa opciones físicas de valores, recintos y metadatos', () => {
+  for (const text of [
+    'En el plano IS 3 de 4 dos descargas indican 50 mm.',
+    'Lámina EL-12, enchufes a 0,40 m',
+    'Plano EST-B3, viga de 25 cm',
+  ])
+    assert.ok(measuredReference(text))
+  for (const text of [
+    'La tubería es de 50 mm',
+    'Plano IS 3 de 4, revisar las descargas',
+    'Plano A1 indica 20 cm',
+    'Plano IS 3 de 4, una de las descargas indica 50 mm',
+    'Plano A1 o plano A2, muro de 20 cm',
+  ])
+    assert.ok(!measuredReference(text))
   for (const labels of [
     ['Cimiento G20', 'Cimiento G30'],
     ['Interruptor triple', 'Salón'],

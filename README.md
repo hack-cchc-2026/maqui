@@ -42,11 +42,10 @@ Supabase Auth comprueba la identidad. Las obras, los permisos, el historial y lo
 
 1. En **Mis tareas → Investigaciones abiertas**, abre la observación. Si la ficha solicita comprobar una altura con el nuevo control de cotas, pulsa **Volver a investigar**.
 2. Pulsa **Crear RDI** junto a la consulta. Si Luna verificó una propuesta nueva, el borrador incluye la consulta, los antecedentes y los respaldos del intento revisado. Revisa el contenido y completa los datos del formulario. Si falta una propuesta verificada puedes preparar la consulta manualmente.
-3. Si eres administrador, pulsa **Derivar a Oficina Técnica** desde la investigación o desde tu borrador. Confirma la derivación. La ficha aparecerá en **Mis tareas** de Oficina Técnica. Hace falta al menos una persona activa de Oficina distinta del autor.
+3. Si eres administrador, pulsa **Derivar a Oficina Técnica** desde la investigación o desde tu borrador. Confirma la derivación. La ficha aparecerá en **Mis tareas** de Oficina Técnica. Hace falta al menos una persona activa de Oficina distinta del autor. Con Resend habilitado, Oficina recibe un correo con **Abrir borrador**. Al devolver una RDI se avisa a quien debe corregirla. El motivo se muestra en la ficha.
 4. Si Terreno firmó el borrador, Oficina Técnica puede abrirlo desde el correo o **Mis tareas** y pulsar **Editar**. **Guardar cambios** crea una versión y mantiene la firma de Terreno en la versión original. En **Versiones** se pueden comparar los cambios. Al pulsar **Firmar RDI** y confirmar la firma, el borrador pasa a Administración. También se puede devolver al autor con un motivo.
 5. Para las RDI de origen administrativo, Administración solo puede aprobar y emitir la versión que firmó Oficina. Si Administración cambia el contenido, debe volver a derivarlo. El historial conserva las aprobaciones previas.
-
-La derivación es interna. El folio se asigna al confirmar la emisión del PDF.
+6. Tras la firma final, pulsa **Exportar PDF**. El administrador de obra debe indicar la prioridad y la fecha requerida de respuesta. Su nombre y cargo figurarán en A.2. Al confirmar, la aplicación asigna el folio y conserva el original en el registro. Si está habilitado el [envío con Resend](AGENTS.md#avisos-de-firma-y-envío-del-pdf-final), el administrador que emite recibe el PDF adjunto. Las descargas posteriores no generan nuevos envíos.
 
 ## Si Luna no termina una investigación
 
@@ -65,3 +64,7 @@ Administración puede configurar una [plantilla de empresa](docs/pdf.md#plantill
 - [Análisis de documentos](docs/agente.md)
 - [Visor y exportación de PDF](docs/pdf.md)
 - [Configuración de Supabase](docs/cloud.md)
+
+## Base de datos local
+
+El propietario de la instalación puede consultar la obra seleccionada desde **Mi cuenta → Base de datos** en [este equipo](http://127.0.0.1:3241/), si está [habilitado el explorador](docs/backend.md#explorador-local-de-datos). Permite buscar y filtrar documentos, investigaciones, RDI, versiones, evidencias, consumo de Luna, actividad y equipo. Las filas se abren en modo de solo lectura. El panel no está disponible desde Cloudflare.

@@ -5,15 +5,24 @@ import { tmpdir } from 'node:os'
 import { setTimeout as pause } from 'node:timers/promises'
 import type { Rdi } from '../lib/types'
 import { localTransaction, closeLocal, signatureMailer } from '../server/db'
-import { execute } from '../server/service'
-import { mailSettings } from '../server/signature-email'
+import { checkInspector } from './inspector'
+import { download, execute } from '../server/service'
+import { fitsEmail, mailSettings } from '../server/signature-email'
 
 export async function checkNotices() {
   const folder = await mkdtemp(join(tmpdir(), 'rdif-firmas-'))
   const previous = process.env
   const original = globalThis.fetch
-  const sent: { key: string | null; body: { to: string[]; html: string; text: string; subject: string } }[] =
-    []
+  const sent: {
+    key: string | null
+    body: {
+      attachments?: { filename: string; content_type: string; content: string }[]
+      to: string[]
+      html: string
+      text: string
+      subject: string
+    }
+  }[] = []
   try {
     process.env = {
       ...previous,
@@ -21,6 +30,7 @@ export async function checkNotices() {
       RDIF_DATA_DIR: folder,
       RDIF_TEST_NAME: '',
       RDIF_SIGNATURE_EMAIL: '1',
+      RDIF_ISSUE_EMAIL: '1',
       RESEND_API_KEY: 're_test',
       RDIF_RESEND_FROM: 'firmas@example.org',
       RDIF_ACCESS_HOST: 'rdi.example.org',
@@ -32,7 +42,7 @@ export async function checkNotices() {
       if (url !== 'https://api.resend.com/emails' || headers.get('authorization') !== 'Bearer re_test')
         return new Response(null, { status: 403 })
       sent.push({ key: headers.get('idempotency-key'), body: JSON.parse(String(init?.body)) })
-      return sent.length === 1
+      return sent.length === 1 || sent.length === 4
         ? new Response(null, { status: 429 })
         : Response.json({ id: crypto.randomUUID() })
     }
@@ -70,8 +80,8 @@ export async function checkNotices() {
     }
     const jobs = () =>
       localTransaction((q) => q<{ attempts: number }>('select attempts from rdif.signature_notices'))
-    const draft = async () => {
-      const field = actor('campo')
+    const draft = async (author = 'campo') => {
+      const field = actor(author)
       const result = await execute(field, {
         ...field,
         action: 'split',
@@ -177,7 +187,8 @@ export async function checkNotices() {
       assert.equal(message.subject, 'RDI Facil · Firma pendiente · ' + title + ' <B> & A Norte')
       assert.ok(message.html.includes(title + ' &lt;B&gt; &amp; A Norte'))
       assert.ok(message.html.includes('Abrir borrador'))
-      const url = `https://rdi.example.org/?tareas=${siteId}&rdi=${saved.id}&v=${version}&etapa=${step}`
+      const ordinal = (step === 'office' ? signed : reviewed).events.length - 1
+      const url = `https://rdi.example.org/?tareas=${siteId}&rdi=${saved.id}&v=${version}&etapa=${step}&evento=${ordinal}`
       assert.ok(message.text.includes(url))
       assert.ok(message.html.includes('href="' + url.replaceAll('&', '&amp;') + '"'))
     }
@@ -186,6 +197,140 @@ export async function checkNotices() {
     assert.doesNotMatch(sent[2].body.html, /Camilo|Otro nombre/)
     assert.doesNotMatch(JSON.stringify(sent), /privada|muro|re_test/i)
     assert.deepEqual(await jobs(), [])
+    assert.ok(sent.every((m) => !m.body.attachments))
+    assert.equal(fitsEmail(29_000_000), true)
+    assert.equal(fitsEmail(30_000_000), false)
+
+    const admin = actor('admin')
+    const issue = () =>
+      execute(admin, {
+        ...admin,
+        action: 'issue',
+        emission: { priority: 'Alta', required: '2027-02-20' },
+        id: approved.id,
+        version: approved.version,
+        state: 'approved',
+      })
+    await download(admin, 'preview', approved.id)
+    assert.equal(sent.length, 3)
+    assert.deepEqual(await jobs(), [])
+    await localTransaction((q) => q('alter table rdif.files add constraint outage check (false) not valid'))
+    await assert.rejects(issue(), /PDF/)
+    assert.deepEqual(await jobs(), [])
+    await localTransaction((q) => q('alter table rdif.files drop constraint outage'))
+    const first = await issue()
+    const issued = first.rdis.find((r) => r.id === approved.id)!
+    assert.equal(first.issueEmail, true)
+    assert.equal(issued.state, 'issued')
+    assert.equal(issued.folio, 'RDI-001')
+    // A retry must deliver the same immutable bytes, even after another export request.
+    await until(async () => sent.length === 4 && (await jobs())[0]?.attempts === 1)
+    await issue()
+    const pdf = await download(admin, 'rdi', issued.id)
+    await localTransaction((q) => q('update rdif.signature_notices set available_at=now()'))
+    signatureMailer()?.wake()
+    await until(async () => !(await jobs()).length)
+    assert.equal(sent.length, 5)
+    assert.deepEqual(sent[3], sent[4])
+    assert.match(sent[4].key!, /^issue\//)
+    const message = sent[4].body
+    assert.deepEqual(message.to, ['admin@example.org'])
+    assert.equal(message.subject, 'RDI Facil · RDI-001 emitida · Altura definitiva <B> & A Norte')
+    assert.ok(message.html.includes('Altura definitiva &lt;B&gt; &amp; A Norte'))
+    assert.ok(message.html.includes('Obra &lt;A&gt;'))
+    assert.doesNotMatch(message.text, /Firma pendiente|Abrir borrador|privada/)
+    assert.equal(message.attachments?.length, 1)
+    const attachment = message.attachments![0]
+    assert.equal(attachment.filename, 'RDI-001.pdf')
+    assert.equal(attachment.content_type, 'application/pdf')
+    assert.deepEqual(Buffer.from(attachment.content, 'base64'), Buffer.from(pdf.bytes))
+    await download(admin, 'preview', issued.id)
+    await download(admin, 'rdi', issued.id)
+    await issue()
+    assert.deepEqual(await jobs(), [])
+    assert.equal(sent.length, 5)
+    await checkInspector(admin, issued.issueId)
+    // Both referral paths, personal returns, and the administration-origin
+    // route back to Office must use the same durable queue.
+    const ref = (r: Rdi) => ({ id: r.id, version: r.version, state: r.state })
+    const forward = async (r: Rdi) =>
+      (await execute(admin, { ...admin, ...ref(r), action: 'forward' })).rdis.find((x) => x.id === r.id)!
+    const sendBack = async (id: string, r: Rdi) =>
+      (
+        await execute(actor(id), {
+          ...actor(id),
+          ...ref(r),
+          action: 'return',
+          reason: 'Motivo privado de devolución.',
+        })
+      ).rdis.find((x) => x.id === r.id)!
+    let checked = sent.length
+    const expectTask = async (r: Rdi, to: string, title: string, by: string) => {
+      await until(async () => !(await jobs()).length)
+      assert.equal(sent.length, ++checked)
+      const { body, key } = sent.at(-1)!
+      assert.match(key!, /^task\//)
+      assert.deepEqual(body.to, [to + '@example.org'])
+      assert.ok(body.subject.startsWith('RDI Facil · ' + title + ' · '))
+      assert.ok(body.text.includes(by))
+      assert.ok(
+        body.text.includes(
+          '&rdi=' + r.id + '&v=' + r.version + '&etapa=' + r.state + '&evento=' + (r.events.length - 1),
+        ),
+      )
+      assert.ok(body.html.includes('Abrir borrador'))
+      assert.doesNotMatch(
+        JSON.stringify(body),
+        /Motivo privado|Consulta privada|Firma pendiente|Firmado por|re_test/i,
+      )
+      assert.ok(!body.attachments)
+    }
+    const referral = 'RDI derivada a Oficina Técnica'
+    const returned = 'RDI devuelta para corrección'
+    const byAdmin = 'admin · Administración de obra'
+    const byOffice = 'oficina · Oficina Técnica'
+    const split = await execute(admin, {
+      ...admin,
+      action: 'split',
+      requestId: crypto.randomUUID(),
+      text: 'Consulta privada del muro.',
+    })
+    const create = { ...admin, action: 'create', id: split.ids![0], forward: true } as const
+    const result = await execute(admin, create)
+    const direct = result.rdis.find((r) => r.id === result.focus)!
+    await execute(admin, create)
+    await expectTask(direct, 'oficina', referral, 'Derivada por · ' + byAdmin)
+    const toAdmin = await sendBack('oficina', direct)
+    await expectTask(toAdmin, 'admin', returned, 'Devuelta por · ' + byOffice)
+    await assert.rejects(forward(toAdmin), /corrección/)
+    const existing = await forward(await draft('admin'))
+    await expectTask(existing, 'oficina', referral, 'Derivada por · ' + byAdmin)
+    assert.ok(sent.at(-1)!.body.html.includes('Altura &lt;B&gt; &amp; A Norte'))
+    const toReview = await sign('oficina', existing)
+    await until(async () => !(await jobs()).length)
+    assert.equal(sent.length, ++checked)
+    const toOffice = await sendBack('admin', toReview)
+    assert.equal(toOffice.version, existing.version)
+    await expectTask(toOffice, 'oficina', returned, 'Devuelta por · ' + byAdmin)
+    // A delayed referral no longer applies even though state and version match again.
+    await localTransaction((q) =>
+      q(
+        `insert into rdif.signature_notices(id,site_id,rdi_id,ordinal,recipient,target)
+      values ('late',$1,$2,$3,'oficina','office')`,
+        [siteId, existing.id, existing.events.length - 1],
+      ),
+    )
+    signatureMailer()?.wake()
+    await until(async () => !(await jobs()).length)
+    assert.equal(sent.length, checked)
+    const fieldDraft = await sign('campo', await draft())
+    await until(async () => !(await jobs()).length)
+    assert.equal(sent.length, ++checked)
+    await expectTask(await sendBack('oficina', fieldDraft), 'campo', returned, 'Devuelta por · ' + byOffice)
+    const officeDraft = await sign('oficina', await draft('oficina'))
+    await until(async () => !(await jobs()).length)
+    assert.equal(sent.length, ++checked)
+    await expectTask(await sendBack('admin', officeDraft), 'oficina', returned, 'Devuelta por · ' + byAdmin)
     // Stop automatic delivery to simulate a restart with a pending notice.
     signatureMailer()?.stop()
     await closeLocal()
@@ -196,6 +341,11 @@ export async function checkNotices() {
       q(`insert into rdif.signature_notices(id,site_id,rdi_id,ordinal,recipient,target)
       select 'stale',site_id,rdi_id,ordinal,'oficina','office' from rdif.events where member_id='campo' limit 1`),
     )
+    await localTransaction(async (q) => {
+      await q("update rdif.members set active=false where id='admin'")
+      await q(`insert into rdif.signature_notices(id,site_id,rdi_id,ordinal,recipient,target)
+        select 'revoked',site_id,rdi_id,ordinal,'admin','admin' from rdif.events where snapshot->>'action'='Emisión'`)
+    })
     await drainNotices(localTransaction, async () => {
       throw Error('Aviso obsoleto')
     })

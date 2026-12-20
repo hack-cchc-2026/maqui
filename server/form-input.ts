@@ -1,5 +1,9 @@
 import { z } from 'zod'
 import { impacts, outcomes, priorities } from '../lib/rdi-form'
+export const emissionFields = z.strictObject({
+  priority: z.enum(priorities),
+  required: z.iso.date(),
+})
 const line = z
   .string()
   .trim()

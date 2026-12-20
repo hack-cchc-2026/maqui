@@ -1,12 +1,12 @@
-import { displayRevision } from '../lib/revision'
 import { rdiDescription } from '../lib/rdi-description'
-import { dateOnly, followEvent } from '../lib/rdi-form'
+import { documentSources, precedenceNote } from '../lib/precedence'
+import { dateOnly, followEvent, issuer, issuedForm } from '../lib/rdi-form'
 import fontkit from '@pdf-lib/fontkit'
 import { PDFDocument, PDFName, PDFNumber, rgb } from 'pdf-lib'
 import type { Template } from '../lib/template'
 import type { Rdi, Site } from '../lib/types'
 import { inspectPdf } from './pdf'
-import { date, renderRdi, typesetter, type DetailReader } from './pdf-emit'
+import { date, referenceLabels, renderRdi, typesetter, type DetailReader } from './pdf-emit'
 import { pdfFonts } from './pdf-samples'
 
 async function background(bytes: Uint8Array) {
@@ -55,7 +55,8 @@ export async function renderCorporate(
   const w = (width * h) / height
   const left = (width - w) / 2
   page.drawImage(await pdf.embedPng(image), { x: left, y: footer, width: w, height: h })
-  const form = r.content.form,
+  const precedence = precedenceNote(documentSources(r))
+  const form = issuedForm(r),
     follow = followEvent(r)?.follow
   const description = rdiDescription(r.content.background, r.content.text, r.content.sources)
   const values = {
@@ -84,13 +85,10 @@ export async function renderCorporate(
     location: '',
     pending: '',
     site: site.name,
-    author: r.author.name,
+    author: issuer(r)?.name ?? '',
     folio: r.folio || 'Vista previa',
     date: r.issuedAt ? date(r.issuedAt) : 'Sin emitir',
-    sources: r.content.sources
-      .filter((s) => s.kind === 'used' && !s.precedence)
-      .map((s) => s.code + ' · Rev. ' + displayRevision(s.rev) + ' · Pág. ' + s.page)
-      .join('\n'),
+    sources: referenceLabels(r.content.sources).join('\n'),
     signatures: r.signatures.map((s) => s.by.name + ' · v' + s.version + ' · ' + date(s.at)).join('\n'),
   }
   let overflow = false
@@ -131,6 +129,7 @@ export async function renderCorporate(
   const note =
     (r.folio || 'Vista previa · Sin emitir') +
     (follow ? '    /    COPIA DE SEGUIMIENTO' : '') +
+    (precedence ? '    /    Prelación documental en ficha A.4' : '') +
     (overflow ? '    /    * Campo completo en la ficha' : '')
   const size = Math.min(9, (width - 10) / font.widthOfTextAtSize(note, 1))
   page.drawRectangle({ x: 0, y: 0, width, height: footer, color: ink })

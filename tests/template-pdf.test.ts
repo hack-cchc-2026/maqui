@@ -40,6 +40,9 @@ const template: Template = {
     { field: 'text', rect: [0.1, 0.65, 0.8, 0.05] },
     { field: 'element', rect: [0.1, 0.75, 0.8, 0.05] },
     { field: 'subject', rect: [0.1, 0.2, 0.8, 0.05] },
+    { field: 'author', rect: [0.1, 0.12, 0.8, 0.05] },
+    { field: 'priority', rect: [0.1, 0.8, 0.3, 0.05] },
+    { field: 'required', rect: [0.5, 0.8, 0.3, 0.05] },
     { field: 'question', rect: [0.1, 0.3, 0.3, 0.03] },
     { field: 'sources', rect: [0.1, 0.4, 0.8, 0.08] },
     { field: 'signatures', rect: [0.1, 0.5, 0.8, 0.08] },
@@ -87,9 +90,11 @@ test('Vista previa sin acciones del original y con consulta íntegra en el anexo
   assert.ok(pages >= 3)
   const annex = []
   for (let page = 2; page <= pages; page++) annex.push((await inspectPdf(result, page)).text)
-  assert.match(annex.join(' '), /Ana Pérez/)
+  assert.doesNotMatch(annex.join(' '), /Ana Pérez/)
+  assert.match(annex.join(' '), /Administrador de obra/)
   assert.match(annex.join(' '), /¿Cuánto mide\?/)
-  assert.match(annex.join(' '), /Detalle de ventana/)
+  assert.match(annex.join(' '), /A-102\s*\/\s*Rev\. 04\s*\/\s*Pág\. 3/)
+  assert.doesNotMatch(annex.join(' '), /Detalle de ventana/)
 })
 
 test('La carátula emitida conserva folio, referencias y firmas aunque no haya caja de folio', async () => {
@@ -98,6 +103,15 @@ test('La carátula emitida conserva folio, referencias y firmas aunque no haya c
     state: 'issued',
     issuedAt: at,
     folio: 'RDI-213',
+    events: [
+      {
+        action: 'Emisión',
+        at,
+        by: { id: 'admin', name: 'Andrea Rojas', role: 'admin' },
+        version: 1,
+        emission: { priority: 'Media', required: '2027-02-28' },
+      },
+    ],
     content: {
       ...rdi.content,
       sources: [
@@ -137,13 +151,34 @@ test('La carátula emitida conserva folio, referencias y firmas aunque no haya c
     /verificados/,
   )
   assert.deepEqual(edit([])?.content.sources, [])
+  // Una lectura extensa y la nota de prelación antes forzaban una hoja intermedia.
+  issued.content.question = '¿Qué ancho corresponde al vano?'
+  const [plan] = issued.content.sources
+  issued.content.sources.push(
+    { ...plan, value: 'Lectura complementaria' },
+    { ...plan, page: 1 },
+    { ...plan, docId: 'e', code: 'EETT', rev: 'SR', page: 70, value: 'Detalle técnico extenso. '.repeat(12) },
+  )
   const result = await renderCorporate(issued, site, template, await (await form()).save())
-  const { text } = await inspectPdf(result, 1)
+  const { text, pages } = await inspectPdf(result, 1)
+  assert.equal(pages, 2)
   const standard = (await inspectPdf(result, 2)).text.replace(/\s+/g, ' ')
+  for (const page of [text.replace(/\s+/g, ' '), standard]) {
+    assert.equal(page.match(/A-102/g)?.length, 1)
+    assert.match(page, /A-102\s*\/\s*Rev\. 04\s*\/\s*Págs\. 1, 3/)
+    assert.match(page, /EETT\s*\/\s*Rev\. 0\s*\/\s*Pág\. 70/)
+    assert.doesNotMatch(page, /Detalle técnico extenso|Detalle de ventana|Lectura complementaria|Continúa/)
+  }
   assert.match(standard, /NOTA DE PRELACIÓN DOCUMENTAL/)
   assert.match(standard, /BAG Rev\. 1 pág\. 9/)
   assert.doesNotMatch(text, /BAG/)
   assert.match(text, /RDI-213/)
+  assert.match(text, /Andrea Rojas/)
+  assert.match(text, /Media/)
+  assert.match(text, /28-02-2027/)
+  assert.match(text, /Prelación documental/)
+  assert.match(standard, /Nombre Andrea Rojas/)
+  assert.match(standard, /Cargo Administrador de obra/)
   assert.match(text, /Ana Pérez/)
   assert.match(text, /A-102/)
   assert.doesNotMatch(text, /Vista previa/)
@@ -156,6 +191,12 @@ test('La portada corporativa conserva el recorte en el anexo de la revisión cit
   source.rect = [0, 0, 1, 0.1]
   source.marks = [[0, 0, 0.3, 0.2]]
   source.manualRect = [0.1, 0.05, 0.6, 0.12]
+  document.content.question = '¿Qué medida se debe aplicar?'
+  source.value = 'Lectura del vano'
+  document.content.sources.push(
+    { ...rdi.content.sources[0], docId: 'e', code: 'EETT', page: 70, value: 'Lectura extensa. '.repeat(10) },
+    { ...rdi.content.sources[0], docId: 'b', code: 'BAG', precedence: true },
+  )
   const bytes = await (await form()).save()
   const result = await renderCorporate(document, site, template, bytes, async (s) => {
     assert.deepEqual(s.rect, source.manualRect)
@@ -165,8 +206,13 @@ test('La portada corporativa conserva el recorte en el anexo de la revisión cit
     return (await inspectPdf(bytes, 1, s.rect)).image
   })
   const pdf = await PDFDocument.load(result)
+  assert.equal(pdf.getPageCount(), 3)
+  const standard = (await inspectPdf(result, 2)).text
+  assert.match(standard, /NOTA DE PRELACIÓN DOCUMENTAL/)
+  assert.doesNotMatch(standard, /Lectura del vano|Lectura extensa|Continúa/)
   assert.deepEqual(pdf.getPage(0).getSize(), { width: 612, height: 792 })
   const last = await inspectPdf(result, pdf.getPageCount())
+  assert.match(last.text, /Lectura del vano/)
   assert.match(last.text, /RECORTE DEL PLANO/)
   assert.match(last.text, /A-102/)
   assert.ok(

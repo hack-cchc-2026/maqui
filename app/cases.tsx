@@ -1,13 +1,15 @@
-import { precedenceNote } from '@/lib/precedence'
+import { documentSources, precedenceNote } from '@/lib/precedence'
 import { displayRevision } from '../lib/revision'
 import { RequestForm, Attachments, FollowPanel, FollowInfo } from './RdiForm'
-import { describeForm } from '@/lib/rdi-form'
+import { describeForm, issuedForm } from '@/lib/rdi-form'
 import formCss from './RdiForm.module.css'
-import { useState, useRef, type ReactNode } from 'react'
+import { useState, useRef, useEffect, type ReactNode } from 'react'
 import { PagePreview } from './Documents'
+import { ClosedRows } from './DocumentEditor'
 import result from './Results.module.css'
 import ResearchProgress from './ResearchProgress'
 import { evidenceGroups } from '@/lib/evidence'
+import { legend } from '@/lib/annotations'
 import {
   ArrowRight,
   ScanSearch,
@@ -25,9 +27,10 @@ import {
   ScrollText,
   SearchCheck,
   ShieldCheck,
+  Trash2,
 } from 'lucide-react'
-import type { Content, Finding, Issue, Rdi, Source, Workspace } from '@/lib/types'
-import { needsReferral, officePrepares } from '@/lib/types'
+import type { Content, Finding, Issue, Rdi, Source, Workspace, ClosedRecord } from '@/lib/types'
+import { canCloseRdi, canReturnRdi, needsReferral, officePrepares } from '@/lib/types'
 import {
   type Item,
   fields,
@@ -127,7 +130,12 @@ export function Sources({ sources, show }: { sources: Source[]; show: (items: It
                   type="button"
                   key={i}
                   className={result.detail}
-                  aria-label={'Ampliar recorte de ' + caption}
+                  aria-label={[
+                    'Ampliar recorte de ' + caption,
+                    ...(item.annotations ?? []).map(
+                      (m, j) => j + 1 + ' · ' + legend[m.kind].name + ' · ' + m.label,
+                    ),
+                  ].join('. ')}
                   onClick={() => show([{ ...item, focusDetail: true }])}
                 >
                   <span className={result.detailBar}>
@@ -146,7 +154,16 @@ export function Sources({ sources, show }: { sources: Source[]; show: (items: It
                     label={'Detalle de ' + caption}
                     rect={item.rect}
                     marks={item.marks}
+                    annotations={item.annotations}
                   />
+                  {item.annotations?.map((m, j) => (
+                    <span key={j} className={result.annotation}>
+                      <b style={{ color: legend[m.kind].color }}>
+                        {j + 1} · {legend[m.kind].name}
+                      </b>{' '}
+                      {m.label}
+                    </span>
+                  ))}
                   <span className={result.detailFooter}>
                     <b>{s.code}</b> · Rev. {displayRevision(s.rev)} · pág. {s.page}
                   </span>
@@ -296,11 +313,30 @@ function displayedSources(sources: Source[], draft?: Source[]) {
         ) ?? s),
   )
 }
+function RetryVerification({ until, retry }: { until: number; retry: () => void }) {
+  const [expired, setExpired] = useState(false)
+  useEffect(() => {
+    const timer = setTimeout(() => setExpired(true), Math.max(0, until - Date.now()))
+    return () => clearTimeout(timer)
+  }, [until])
+  if (expired)
+    return <p>La verificación guardada venció. Vuelve a investigar para revisar las fuentes vigentes.</p>
+  return (
+    <div className="stack">
+      <button className="primary" type="button" onClick={retry}>
+        <RefreshCw aria-hidden />
+        Reintentar verificación
+      </button>
+      <small>Se repetirá solo la segunda lectura con los mismos documentos y recortes.</small>
+    </div>
+  )
+}
 export function Findings({
   issue,
   activity,
   show,
   research,
+  retryVerification,
   context,
   busy,
   error,
@@ -314,6 +350,7 @@ export function Findings({
   activity: string[]
   show: (items: Item[]) => void
   research: () => void
+  retryVerification: (attemptId: string) => void
   context: () => void
   busy: boolean
   limit?: string
@@ -434,8 +471,16 @@ export function Findings({
           )}
           {f.outcome !== 'missing' && f.pending && (
             <p className={result.pending}>
-              <b>Información pendiente</b> · {f.pending}
+              <b>{f.outcome === 'review' ? 'Motivo de la revisión' : 'Información pendiente'}</b> ·{' '}
+              {f.pending}
             </p>
+          )}
+          {!busy && !readOnly && !error && f.outcome === 'review' && f.retryUntil && f.attemptId && (
+            <RetryVerification
+              key={f.attemptId}
+              until={f.retryUntil}
+              retry={() => retryVerification(f.attemptId!)}
+            />
           )}
           <PrecedenceNotice sources={f.sources} show={show} />
           {createActions}
@@ -467,7 +512,7 @@ export function Findings({
           {canRetry && (
             <button className="link" disabled={busy} onClick={research}>
               <RefreshCw />
-              {error ? 'Reintentar' : f ? 'Volver a investigar' : 'Investigar antecedentes'}
+              {error && !f?.retryUntil ? 'Reintentar' : f ? 'Volver a investigar' : 'Investigar antecedentes'}
             </button>
           )}
         </div>
@@ -627,6 +672,12 @@ export function Editor({
           {w.issues.find((i) => i.id === r.issueId)?.template?.name ?? 'RDI Facil'}
         </span>
         <span className="grow" />
+        {r.state === 'closed' && admin && w.closedRecords?.some((c) => c.rdiId === r.id) && (
+          <button className="link danger-link" onClick={() => act('deleteClosed')}>
+            <Trash2 aria-hidden />
+            Eliminar registro
+          </button>
+        )}
         <button className="link" onClick={() => act('history')}>
           <History />
           Versiones
@@ -713,7 +764,8 @@ export function Editor({
           <RequestForm
             r={r}
             site={w.site.name}
-            form={data.form}
+            form={r.state === 'issued' ? issuedForm(r) : data.form}
+            admin={w.members.find((m) => m.role === 'admin')}
             editable={editable}
             change={(form) => change({ ...data, form })}
           />
@@ -725,7 +777,10 @@ export function Editor({
           {input('background', 4)}
           {data.sources.length ? (
             <>
-              <PrecedenceNotice sources={data.sources} show={show} />
+              <PrecedenceNotice
+                sources={documentSources({ content: data, additionalPrecedence: r.additionalPrecedence })}
+                show={show}
+              />
               <Sources sources={data.sources} show={show} />
               {editable && (
                 <button className="link" onClick={() => change({ ...data, sources: [] })}>
@@ -761,7 +816,7 @@ export function Editor({
                         Guardar cambios
                       </button>
                     )}
-                    {!forward && (r.state === 'admin' || r.state === 'office' || r.state === 'approved') ? (
+                    {!forward && canReturnRdi(r.state) ? (
                       <button className="secondary" onClick={() => act('return')}>
                         {toOffice ? 'Devolver a Oficina Técnica' : 'Devolver al autor'}
                       </button>
@@ -788,9 +843,11 @@ export function Editor({
                       )}
                     </button>
                   </div>
-                  <button className="subtle" onClick={() => act('close')}>
-                    {r.signatures.length ? 'Cerrar sin emitir' : 'Descartar borrador'}
-                  </button>
+                  {canCloseRdi(r.state) && (
+                    <button className="subtle" onClick={() => act('close')}>
+                      {r.signatures.length ? 'Cerrar sin emitir' : 'Descartar borrador'}
+                    </button>
+                  )}
                 </>
               ) : (
                 <p className="notice">Próxima acción a cargo de {nextRole(r)}.</p>
@@ -893,14 +950,21 @@ export function List({
   tasks,
   open,
   resume,
+  remove,
 }: {
   w: Workspace
   tasks: boolean
   open: (r: Rdi) => void
   resume: (i: Issue) => void
+  remove: (record: ClosedRecord) => void
 }) {
   const [q, set] = useState('')
   const [state, setState] = useState('')
+  const standalone =
+    !tasks && state === 'closed'
+      ? (w.closedRecords?.filter((c) => !c.rdiId && clean(c.subject + ' ' + c.author).includes(clean(q))) ??
+        [])
+      : []
   const list = w.rdis.filter(
     (r) =>
       (!tasks || task(r, w.user)) &&
@@ -953,7 +1017,13 @@ export function List({
           <ChevronRight />
         </button>
       ))}
-      {!list.length && (
+      {standalone.length > 0 && (
+        <section>
+          <h3>Investigaciones cerradas sin RDI</h3>
+          <ClosedRows records={standalone} remove={remove} />
+        </section>
+      )}
+      {!list.length && !standalone.length && (
         <p className="empty">
           {tasks
             ? 'No tienes RDI pendientes de revisión.'

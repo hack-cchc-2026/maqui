@@ -1,6 +1,7 @@
 import type { Rdi, Role } from './types'
 import type { z } from 'zod'
-import type { requestFields, followFields } from '../server/form-input'
+import type { requestFields, followFields, emissionFields } from '../server/form-input'
+export type EmissionFields = z.infer<typeof emissionFields>
 export type RequestFields = z.infer<typeof requestFields>
 export type FollowFields = z.infer<typeof followFields>
 export const priorities = ['Alta', 'Media', 'Baja'] as const
@@ -45,6 +46,22 @@ export function describeForm(form: RequestFields | undefined) {
     })
     .join('\n')
 }
+// Administrative metadata belongs to the issuance event, not to the signed draft.
+export function issuer(r: Rdi) {
+  return (
+    r.events.findLast((e) => e.action === 'Emisión' && e.by.role === 'admin')?.by ??
+    r.signatures.findLast((e) => e.by.role === 'admin' && e.version === r.version)?.by ??
+    (r.author.role === 'admin' ? r.author : undefined)
+  )
+}
+
+export function issuedForm(r: Rdi): RequestFields {
+  const final = r.events.findLast((e) => e.action === 'Emisión')?.emission
+  return final
+    ? { ...r.content.form, priority: final.priority, required: final.required }
+    : (r.content.form ?? {})
+}
+
 export function followEvent(r: Rdi) {
   return r.events.findLast((e) => e.follow)
 }

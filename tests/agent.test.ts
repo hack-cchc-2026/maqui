@@ -1,3 +1,4 @@
+import { checkVerificationRetry } from './verification-retry'
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { investigate } from '../server/luna'
@@ -140,6 +141,7 @@ test('SDK Responses con doble local · claves opacas, página visual y rechazo d
 })
 
 test('Fallo de proveedor en doble local · conserva un error seguro en vez de una conclusión simulada', async () => {
+  await checkVerificationRetry()
   process.env.OPENAI_API_KEY = 'test'
   const failure: typeof fetch = async () =>
     Response.json({ error: { message: 'texto interno de prueba' } }, { status: 403 })

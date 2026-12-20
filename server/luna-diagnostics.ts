@@ -162,10 +162,23 @@ export class LunaDiagnostics {
     )
   }
 
+  canRetryVerification(error: unknown) {
+    return (
+      this.stage === 'verification' &&
+      ['requestMs', 'verificationMs', 'durationMs', 'connection', 'unavailable', 'provider'].includes(
+        classify(error).kind,
+      )
+    )
+  }
+
   failure(error: unknown) {
     const reason = classify(error)
+    if (this.stage === 'verification' && reason.kind === 'requestMs') {
+      this.log('failure', 'verificationMs')
+      return new AnalysisLimit('verificationMs', this.ref)
+    }
     this.log('failure', reason.kind, reason.status)
-    if (reason.limit?.limit === 'requestMs' && this.stage !== 'research')
+    if (reason.limit?.limit === 'requestMs' && this.stage === 'context')
       return new AnalysisError(
         'El proveedor no respondió a tiempo. Vuelve a investigar. Referencia ' + this.ref + '.',
       )

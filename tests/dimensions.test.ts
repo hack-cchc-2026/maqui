@@ -271,19 +271,19 @@ test('El agente bloquea la vía nominal y la reinserción de una altura total en
     assert.doesNotMatch(JSON.stringify(review.claims), /2,00 m/)
     assert.match(review.calculations[0], /400 mm/)
     const verdict = {
-      visibleDetails: [1],
+      details: [{ source: 1, legible: true, obstacle: '' }],
       evidence: 'conflict',
       resolution: 'needs_definition',
       requestRequired: true,
       readings: [
-        { source: 1, supported: true },
-        { source: 2, supported: true },
+        { source: 1, observed: 'Lectura de prueba de la fuente 1', supported: true, objection: null },
+        { source: 2, observed: 'Lectura de prueba de la fuente 2', supported: true, objection: null },
       ],
       coversScope: true,
       faithful: true,
       candidates: [],
       soundCalculation: true,
-      reason: 'Alturas contrastadas',
+      reason: '',
     }
     return Response.json({
       object: 'response',

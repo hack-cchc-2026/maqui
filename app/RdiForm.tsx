@@ -3,6 +3,7 @@ import { FileDown, Plus, Trash2 } from 'lucide-react'
 import {
   canFollow,
   followEvent,
+  issuer,
   followLabels,
   impacts,
   outcomes,
@@ -22,13 +23,16 @@ export function RequestForm({
   editable,
   r,
   site,
+  admin,
 }: {
   form?: RequestFields
   change: (data: RequestFields) => void
   editable: boolean
   r: Rdi
   site: string
+  admin?: Member
 }) {
+  const sender = issuer(r) ?? (r.state !== 'issued' ? admin : undefined)
   function field(key: Exclude<keyof RequestFields, 'priority' | 'impacts'>, type = 'text') {
     const attrs = {
       name: key,
@@ -69,12 +73,13 @@ export function RequestForm({
       <fieldset disabled={!editable}>
         <legend>A.2 · Emisor y destinatario</legend>
         <p>
-          {site} · {r.author.name} · {roles[r.author.role]}
+          {site} · {sender?.name ?? 'Por confirmar'} · {roles.admin}
         </p>
         {field('recipient')}
       </fieldset>
       <fieldset disabled={!editable}>
         <legend>A.3 · Prioridad y plazo</legend>
+        {!r.folio && <small>Datos propuestos. Administración debe completar ambos campos al emitir.</small>}
         <div className={css.grid}>
           <label className="field">
             Prioridad

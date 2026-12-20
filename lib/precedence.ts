@@ -1,5 +1,29 @@
 import { displayRevision } from './revision'
-import type { Source } from './types'
+import type { Finding, Rdi, Source } from './types'
+
+// An older draft may predate a verified re-investigation of the same pages.
+// Never merge a different document revision, a different page or a manual draft.
+export function matchingPrecedence(sources: Source[], finding?: Finding) {
+  if (!finding?.verified || finding.outcome !== 'new' || sources.some((s) => s.precedence)) return
+  const used = finding.sources.filter((s) => s.kind === 'used')
+  const rules = used.filter((s) => s.precedence)
+  if (!rules.length) return
+  const pages = (list: Source[]) =>
+    new Set(
+      list
+        .filter((s) => s.kind === 'used' && !s.precedence)
+        .map((s) => JSON.stringify([s.docId, s.rev, s.page])),
+    )
+  const cited = pages(sources)
+  const verified = pages(used)
+  if (cited.size && cited.size === verified.size && [...cited].every((key) => verified.has(key))) return rules
+}
+
+export function documentSources(r: Pick<Rdi, 'content' | 'additionalPrecedence'>) {
+  return r.additionalPrecedence?.length
+    ? [...r.content.sources, ...r.additionalPrecedence]
+    : r.content.sources
+}
 
 // Only abbreviate a complete sequence of recognized items, in printed order.
 // Never synthesize an order by joining lists from different documents.

@@ -140,6 +140,7 @@ if (command === 'dev') await import('./assets.mjs')
 else if (!existsSync('.next/BUILD_ID') || !existsSync('public/pdf.worker.min.mjs'))
   fail('Ejecuta npm run build antes de iniciar.')
 env.RDIF_MODE = account ? 'account' : local ? 'demo' : 'supabase'
+env.RDIF_INSPECTOR_PORT = account && local && env.RDIF_LOCAL_INSPECTOR === '1' ? String(port) : ''
 env.RDIF_AI = simulated ? 'demo' : 'openai'
 env.NEXT_TELEMETRY_DISABLED = '1'
 // El servidor no usa las cuentas de prueba ni las credenciales de aprovisionamiento.

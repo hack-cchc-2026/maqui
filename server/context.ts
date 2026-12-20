@@ -19,6 +19,25 @@ export function rememberAnswer(issue: Issue, text: string) {
   if (question && reply) return { question, reply, previous: issue.text }
 }
 
+// This only skips the optional scope call. It never identifies a PDF page,
+// selects a technical answer or enables the single-property comparison.
+export function measuredReference(text: string) {
+  const t = fold(text)
+  const sheets = t.match(
+    /\b(?:plano|lamina|lam\.)\s+(?:n[°º]?\s*)?(?!de\b)(?:[a-z]{1,6}-){0,3}[a-z]{0,5}\s*\d{1,5}(?:\s*(?:de|\/)\s*\d{1,4})?\b/g,
+  )
+  if (
+    sheets?.length !== 1 ||
+    /\b(?:no se cual|sin identificar|algun[oa]?|uno de los|una de las|cual de)\b/.test(t)
+  )
+    return false
+  const detail = t.replace(sheets[0], '')
+  if (!/\b\d+(?:[.,]\d+)?\s*(?:mm|cm|m|mts|metros?|milimetros?|centimetros?)\b/.test(detail)) return false
+  return /\b(?:descargas?|ramal(es)?|tuberias?|ductos?|conductos?|bajadas?|canaletas?|sumideros?|colector(es)?|muros?|losas?|vigas?|pilar(es)?|fundacion(es)?|zapatas?|perfiles?|rejas?|cierres?|barandas?|canalizaciones?|bandejas?|enchufes?|interruptor(es)?|puertas?|tabiques?|revestimientos?|pavimentos?|radier(es)?|veredas?|ciclovias?)\b/.test(
+    detail,
+  )
+}
+
 export function located(text: string) {
   const t = fold(text)
   return !!(

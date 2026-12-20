@@ -2,7 +2,7 @@ import { checkNotices } from './signature-notices'
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { generateKeyPair, SignJWT } from 'jose'
-import { verifyIdentity } from '../server/access'
+import { localInspector, verifyIdentity } from '../server/access'
 import { NextRequest } from 'next/server'
 import { GET, POST } from '../app/api/work/route'
 
@@ -64,5 +64,20 @@ test('El acceso público valida la identidad y los avisos de firma se aíslan po
     ).status,
     403,
   )
+  const loopback = '127.0.0.1:3241'
+  const local = (headers: Record<string, string>) =>
+    localInspector(
+      new NextRequest('http://' + loopback + '/api/inspector', { headers: { host: loopback, ...headers } }),
+    )
+  delete process.env.RDIF_INSPECTOR_PORT
+  assert.equal(local({}), false)
+  process.env.RDIF_INSPECTOR_PORT = '3241'
+  assert.equal(local({}), true)
+  assert.equal(local({ host }), false)
+  assert.equal(local({ 'cf-access-jwt-assertion': 'example' }), false)
+  assert.equal(local({ 'x-forwarded-host': host }), false)
+  assert.equal(local({ origin: 'https://' + host }), false)
+  assert.equal(local({ host: '127.0.0.1:3242' }), false)
+  delete process.env.RDIF_INSPECTOR_PORT
   await checkNotices()
 })

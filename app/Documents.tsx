@@ -1,4 +1,6 @@
 import { requestPage, paintRaster } from './raster'
+import { paintAnnotations } from '../lib/annotations'
+import type { Annotation } from '../lib/types'
 import { useEffect, useRef, useState } from 'react'
 import {
   Download,
@@ -36,6 +38,7 @@ export function PagePreview({
   pageNumber,
   rect,
   marks,
+  annotations,
   label,
   className,
 }: {
@@ -43,6 +46,7 @@ export function PagePreview({
   pageNumber: number
   rect?: Rect
   marks?: Rect[]
+  annotations?: Annotation[]
   label: string
   className: string
 }) {
@@ -55,6 +59,8 @@ export function PagePreview({
     const { signal } = controller
     function mark(canvas: HTMLCanvasElement) {
       const ctx = canvas.getContext('2d')
+      if (ctx && rect && annotations?.length && !signal.aborted)
+        return paintAnnotations(ctx, canvas.width, canvas.height, annotations)
       if (ctx && rect && marks && !signal.aborted) {
         ctx.strokeStyle = '#b55700'
         ctx.lineWidth = Math.max(1, canvas.width / 540)
@@ -131,7 +137,7 @@ export function PagePreview({
       observer.disconnect()
       controller.abort()
     }
-  }, [url, pageNumber, rect, marks])
+  }, [url, pageNumber, rect, marks, annotations])
   return (
     <span className={className}>
       {failed ? (

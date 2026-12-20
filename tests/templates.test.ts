@@ -35,7 +35,14 @@ const work = () => scoped(field, false, workspace)
 const lookup = (w: Workspace, id: string) => w.rdis.find((r) => r.id === id)!
 const ref = (r: Rdi) => ({ id: r.id, state: r.state, version: r.version })
 const step = async (user: Role, r: Rdi, action = 'sign', body: object = {}) =>
-  lookup(await request(user, action, { ...ref(r), ...body }), r.id)
+  lookup(
+    await request(user, action, {
+      ...ref(r),
+      ...(action === 'issue' ? { emission: { priority: 'Alta', required: '2027-02-20' } } : {}),
+      ...body,
+    }),
+    r.id,
+  )
 const single = async (user: Role = 'field', text = observation) => {
   const w = await request(user, 'split', { text, requestId: crypto.randomUUID() })
   assert.equal(w.ids?.length, 1)

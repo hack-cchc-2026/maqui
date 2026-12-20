@@ -27,12 +27,25 @@ export function simpleProperty(observation: string) {
   )
     return
   const kind = kinds[0]
+  if (
+    kind === 'diametro' &&
+    !/\b(?:interior(?:es)?|exterior(?:es)?|intern[oa]s?|extern[oa]s?|dn|nominal(?:es)?|reduccion(?:es)?|rangos?|al menos|hasta|aprox(?:imad[oa])?)\b|[±<>≤≥]/.test(
+      fold(observation),
+    )
+  )
+    return kind
   if (kind === 'codigo' || kind === 'espesor') return kind
 }
 
-export function literalProperty(kind: 'codigo' | 'espesor', value: string | null) {
+export function literalProperty(kind: 'codigo' | 'espesor' | 'diametro', value: string | null) {
   if (!value) return
   const text = value.trim()
+  if (kind === 'diametro') {
+    const measure = text.replace(/^[ø⌀φ]\s*/i, '')
+    return /^\d+(?:[.,]\d+)?\s*(?:mm|cm|m)$/i.test(measure) && parseFloat(measure.replace(',', '.')) > 0
+      ? measure
+      : undefined
+  }
   const exact = kind === 'codigo' ? /^(?=.*\d)[\w./-]{1,32}$/ : /^\d+(?:[.,]\d+)?\s*(?:mm|cm|m)$/i
   return exact.test(text) ? text : undefined
 }

@@ -26,6 +26,7 @@ import type { PDFDocumentProxy, PDFDocumentLoadingTask, RenderTask } from 'pdfjs
 import type { Raster } from '../lib/raster'
 import { requestPage, paintRaster } from './raster'
 import { validRect } from '@/lib/evidence'
+import { paintAnnotations, legend } from '@/lib/annotations'
 import type { Crop, Rect, Source } from '@/lib/types'
 import styles from './Viewer.module.css'
 
@@ -36,6 +37,7 @@ export type ViewerItem = {
   rect?: Rect
   focusDetail?: boolean
   marks?: Rect[]
+  annotations?: Source['annotations']
   docId?: string
   criterion?: string
   source?: Source
@@ -53,6 +55,44 @@ function spot(e: PointerEvent<HTMLDivElement>): Point {
 }
 function between([x, y]: Point, [a, b]: Point): Rect {
   return [Math.min(x, a), Math.min(y, b), Math.abs(x - a), Math.abs(y - b)]
+}
+function AnnotationLayer({
+  area: [x, y, w, h],
+  items,
+}: {
+  area: Rect
+  items: NonNullable<Source['annotations']>
+}) {
+  const ref = useRef<HTMLCanvasElement>(null)
+  useEffect(() => {
+    const node = ref.current
+    if (!node) return
+    const observer = new ResizeObserver(([entry]) => {
+      const { width, height } = entry.contentRect
+      if (!width || !height) return
+      const scale = 1800 / Math.max(width, height)
+      node.width = Math.round(width * scale)
+      node.height = Math.round(height * scale)
+      const ctx = node.getContext('2d')
+      if (ctx) paintAnnotations(ctx, node.width, node.height, items)
+    })
+    observer.observe(node)
+    return () => observer.disconnect()
+  }, [items])
+  return (
+    <canvas
+      ref={ref}
+      aria-label={items.map((m, i) => i + 1 + ' · ' + legend[m.kind].name + ' · ' + m.label).join('. ')}
+      style={{
+        position: 'absolute',
+        left: x * 100 + '%',
+        top: y * 100 + '%',
+        width: w * 100 + '%',
+        height: h * 100 + '%',
+        pointerEvents: 'none',
+      }}
+    />
+  )
 }
 function Mark({ area, human = false }: { area: Rect; human?: boolean }) {
   const [x, y, w, h] = area
@@ -385,6 +425,9 @@ function Sheet({
             />
           )}
           {show && cited && !selection && <Mark area={cited} />}
+          {show && cited && !selection && item.annotations && (
+            <AnnotationLayer items={item.annotations} area={cited} />
+          )}
           {show &&
             cited &&
             !selection &&

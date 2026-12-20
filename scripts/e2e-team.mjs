@@ -83,6 +83,7 @@ const app = spawn(
       PATH: process.env.PATH,
       HOME: process.env.HOME,
       RDIF_MODE: 'account',
+      RDIF_INSPECTOR_PORT: String(port),
       RDIF_SIGNATURE_EMAIL: '0',
       RDIF_DATA_DIR: dir,
       RDIF_AI: 'demo',
@@ -235,6 +236,59 @@ try {
     .getByText(/ya no está pendiente/)
     .waitFor()
   assert.equal(await btn(q, 'Firmar RDI').count(), 0)
+  const inspect = (page, siteId, table, options = {}, extra = {}) =>
+    page.request.post(url + '/api/inspector', {
+      headers: { Origin: url, 'Sec-Fetch-Site': 'same-origin', ...extra },
+      data: { siteId, table, ...options },
+    })
+  const siteId = auth.siteId
+  assert.equal((await inspect(q, siteId, 'issues')).status(), 403)
+  assert.equal((await inspect(r, siteId, 'members')).status(), 403)
+  assert.equal((await inspect(p, siteId, 'members', {}, { 'CF-Connecting-IP': '192.0.2.31' })).status(), 403)
+  assert.equal((await inspect(p, siteId, 'members', {}, { 'X-Forwarded-For': '192.0.2.31' })).status(), 403)
+  assert.equal((await inspect(p, siteId, 'members', {}, { Origin: 'https://rdi.example.org' })).status(), 403)
+  assert.equal((await inspect(p, 'other', 'issues')).status(), 403)
+  assert.equal((await inspect(p, siteId, 'sessions')).status(), 422)
+  assert.equal((await inspect(p, siteId, 'members', { sql: 'select 1' })).status(), 422)
+  assert.equal((await inspect(p, siteId, 'members', { sort: 99 })).status(), 422)
+  assert.equal((await p.request.get(url + '/api/inspector')).status(), 405)
+  for (const table of ['revisions', 'issues', 'rdis', 'versions', 'evidence', 'usage', 'members', 'events']) {
+    const response = await inspect(p, siteId, table)
+    assert.equal(response.status(), 200, table)
+    assert.match(response.headers()['cache-control'], /no-store/)
+    const data = await response.json()
+    assert.equal(data.counts[table], data.total)
+    assert.doesNotMatch(JSON.stringify(data), /sealed|refresh_token|digest|only-for-local-test/i)
+  }
+  assert.equal(
+    (await (await inspect(p, siteId, 'members', { filter: 'Jefe de terreno', search: 'cata' })).json()).total,
+    1,
+  )
+  assert.equal((await (await inspect(p, siteId, 'members', { search: '%' })).json()).total, 0)
+  await btn(p, 'Base de datos').click()
+  const manager = p.getByRole('dialog', { name: 'Base de datos' })
+  await manager.getByText('Sin registros en esta vista').waitFor()
+  await btn(manager, 'RDI').click()
+  await manager.getByRole('table').getByText(subject).click()
+  await manager
+    .getByRole('complementary', { name: 'Detalle del registro' })
+    .getByText('¿Qué altura corresponde?')
+    .waitFor()
+  await btn(manager, 'Cerrar detalle').click()
+  await btn(manager, 'Equipo').click()
+  await manager.getByRole('table').getByText('bea@example.org').waitFor()
+  await manager.getByLabel('Buscar en la tabla').fill('cata')
+  await manager.getByText('1–1 de 1').waitFor()
+  await manager.getByLabel('Buscar en la tabla').fill('')
+  await manager.getByText('1–3 de 3').waitFor()
+  await btn(manager, 'Nombre').click()
+  await manager.getByRole('columnheader', { name: 'Nombre' }).waitFor()
+  await p.setViewportSize({ width: 390, height: 844 })
+  await btn(manager, 'Actividad').click()
+  await manager.getByRole('table').getByText('Firma', { exact: true }).first().click()
+  await btn(manager, 'Cerrar detalle').click()
+  await p.setViewportSize({ width: 1366, height: 768 })
+  console.log('Base de datos local, ocho vistas, filtros, roles y aislamiento de red verificados.')
   await btn(p, 'Cerrar').click()
   await btn(p, 'Mi cuenta').click()
   await btn(p, 'Cerrar sesión').click()
@@ -242,6 +296,7 @@ try {
   await p.reload()
   await p.locator('input[name=email]').waitFor()
   assert(!(await p.context().cookies(url + '/api/work')).some((c) => c.name === 'rdif-session'))
+  assert.equal((await inspect(p, siteId, 'members')).status(), 401)
   const reviewer = await login('ana', link)
   await reviewer.setViewportSize({ width: 390, height: 844 })
   const verifyEditor = async () => {
@@ -253,6 +308,9 @@ try {
   await verifyEditor()
   const second = await work(reviewer, { action: 'newSite', name: 'Obra B' })
   assert.notEqual(second.site.id, auth.siteId)
+  const newData = await (await inspect(reviewer, second.site.id, 'issues')).json()
+  assert.equal(newData.total, 0)
+  assert.equal((await inspect(reviewer, siteId, 'issues')).status(), 403)
   await reviewer.setViewportSize({ width: 1366, height: 768 })
   await reviewer.goto(link)
   await verifyEditor()
@@ -267,6 +325,56 @@ try {
     .waitFor()
   assert.equal(await btn(reviewer, 'Firmar RDI').count(), 0)
   console.log('Enlace de firma tras iniciar sesión, cambio de obra, rol y aviso ya atendido verificados.')
+  const adminAuth = { siteId, userId: current.user.id }
+  const observation = await work(reviewer, {
+    ...adminAuth,
+    action: 'split',
+    requestId: crypto.randomUUID(),
+    text: 'Revisar el ancho del portón.',
+  })
+  const direct = await work(reviewer, {
+    ...adminAuth,
+    action: 'create',
+    id: observation.ids[0],
+    forward: true,
+  })
+  const referred = direct.rdis.find((item) => item.id === direct.focus)
+  const taskUrl = (item) =>
+    taskLink +
+    '&rdi=' +
+    item.id +
+    '&v=' +
+    item.version +
+    '&etapa=' +
+    item.state +
+    '&evento=' +
+    (item.events.length - 1)
+  await q.goto(taskUrl(referred))
+  await btn(q, 'Devolver al autor').waitFor()
+  assert.equal(q.url(), url + '/')
+  const office = (await (await q.request.get(url + '/api/work')).json()).user
+  const correction = 'Completar el ancho del portón.'
+  const sentBack = await work(q, {
+    siteId,
+    userId: office.id,
+    ...ref(referred),
+    action: 'return',
+    reason: correction,
+  })
+  const returned = sentBack.rdis.find((item) => item.id === referred.id)
+  assert.equal(returned.state, 'returned')
+  await reviewer.goto(taskUrl(returned))
+  await reviewer.getByText(correction, { exact: false }).first().waitFor()
+  await btn(reviewer, 'Derivar a Oficina Técnica').waitFor()
+  assert.equal(reviewer.url(), url + '/')
+  await q.goto(taskUrl(returned))
+  await q
+    .getByRole('alert')
+    .getByText(/ya no está pendiente/)
+    .waitFor()
+  console.log(
+    'Derivación a Oficina, apertura de la devolución por el autor y rechazo para otro usuario verificados.',
+  )
   console.log('Renovación, sesión compartida y cierre verificados.')
   console.log('Primer acceso, alta pendiente, permisos, espera y carga autorizada verificados.')
 } finally {

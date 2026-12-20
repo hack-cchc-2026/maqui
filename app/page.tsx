@@ -5,6 +5,7 @@ import { useState, useRef, useEffect } from 'react'
 import dynamic from 'next/dynamic'
 import {
   ArrowLeft,
+  Database,
   ChevronDown,
   Check,
   FilePlus2,
@@ -36,17 +37,24 @@ import {
   type Issue,
   type Content,
   type Crop,
+  type ClosedRecord,
 } from '@/lib/types'
 import { type Item, Modal, Avatar, task, docItem, fileUrl, Library, when, nextRole } from './common'
 import { PrecedenceNotice, Interview, Findings, Versions, Diff, Editor, List } from './cases'
+import { documentSources } from '@/lib/precedence'
+import { dateOnly, priorities } from '@/lib/rdi-form'
 import { FollowForm } from './RdiForm'
 import Building from './Building'
-import { DocumentEditor } from './DocumentEditor'
+import { DocumentEditor, ConfirmRemoval } from './DocumentEditor'
 import { Docs } from './Documents'
 import { styles as writingStyles } from '@/lib/template'
 import { Access, SiteName, Team } from './Account'
 import { SiteSetup, type Setup } from './SiteSetup'
 
+const Inspector = dynamic(() => import('./Inspector'), {
+  ssr: false,
+  loading: () => <p role="status">Abriendo base de datos…</p>,
+})
 const TemplateEditor = dynamic(() => import('./TemplateEditor').then((m) => m.TemplateEditor), {
   ssr: false,
   loading: () => <p>Preparando editor…</p>,
@@ -83,6 +91,7 @@ type Dialog =
   | 'editDocument'
   | 'upload'
   | 'profile'
+  | 'inspector'
   | 'site'
   | 'follow'
   | 'history'
@@ -139,7 +148,7 @@ async function api(
                   'Content-Type': 'application/json',
                   Accept: onProgress ? 'application/x-ndjson' : 'application/json',
                 },
-            signal: AbortSignal.timeout(140000),
+            signal: AbortSignal.timeout(action === 'analyze' ? 210_000 : 140_000),
           }
         : { cache: 'no-store' },
     )
@@ -324,9 +333,16 @@ function initialScreen(w: Workspace): { view: View; id?: string; warning?: strin
       return { view: 'tasks', warning: 'Esta cuenta no tiene acceso a la obra del aviso.' }
     if (!params.has('rdi')) return { view: 'tasks' } // Earlier notifications linked to the task list.
     const record = w.rdis.find((item) => item.id === params.get('rdi'))
+    // An administrative draft can return to Office in the very same version.
+    // The event distinguishes the current assignment from its earlier round.
+    const assignment = record?.events.findLastIndex((e) =>
+      ['Firma', 'Derivación a Oficina Técnica', 'Devolución'].includes(e.action),
+    )
     if (
       record &&
-      (record.state === 'office' || record.state === 'admin') &&
+      (record.state === 'office' || record.state === 'admin' || record.state === 'returned') &&
+      (!params.has('evento') ||
+        (assignment !== undefined && assignment >= 0 && String(assignment) === params.get('evento'))) &&
       record.state === params.get('etapa') &&
       String(record.version) === params.get('v') &&
       task(record, w.user) &&
@@ -337,7 +353,7 @@ function initialScreen(w: Workspace): { view: View; id?: string; warning?: strin
     return {
       view: 'tasks',
       warning:
-        'El borrador del aviso ya no está pendiente de tu firma en esa versión. Revisa tus tareas actuales.',
+        'El borrador del aviso ya no está pendiente de tu revisión en esa etapa o versión. Revisa tus tareas actuales.',
     }
   }
   if (w.mode !== 'supabase' && w.user.role !== 'field' && !w.docs.length && !w.issues.length)
@@ -350,10 +366,11 @@ function Desk({ initial }: { initial: Workspace }) {
   const [bulkBusy, setBulkBusy] = useState(false)
   const [expired, setExpired] = useState(false)
   const canManage = w.mode === 'account' && w.user.role === 'admin'
+  const canInspect = canManage && w.account?.canInspect === true && location.hostname === '127.0.0.1'
   useEffect(() => {
     const url = new URL(location.href)
     if (url.searchParams.has('tareas')) {
-      for (const key of ['tareas', 'rdi', 'v', 'etapa']) url.searchParams.delete(key)
+      for (const key of ['tareas', 'rdi', 'v', 'etapa', 'evento']) url.searchParams.delete(key)
       history.replaceState(history.state, '', url)
     }
   }, [])
@@ -363,6 +380,7 @@ function Desk({ initial }: { initial: Workspace }) {
   const [notice, notify] = useState('')
   const [busy, setBusy] = useState(false)
   const [dialog, modal] = useState<Dialog>()
+  const [removal, setRemoval] = useState<ClosedRecord>()
   const [visible, library] = useState(true)
   const [text, write] = useState('')
   const [place, locationText] = useState('')
@@ -375,6 +393,8 @@ function Desk({ initial }: { initial: Workspace }) {
   const [items, files] = useState<Item[]>([])
   const [target, choose] = useState<Issue>()
   const [reason, explain] = useState('')
+  const [priority, setPriority] = useState('')
+  const [requiredDate, setRequiredDate] = useState('')
   const [limits, setLimits] = useState<Record<string, string | undefined>>({})
   const [progress, run] = useState<Record<string, string>>({})
   const [activity, report] = useState<Record<string, string[]>>({})
@@ -425,6 +445,10 @@ function Desk({ initial }: { initial: Workspace }) {
   function popup(d?: Dialog) {
     setError('')
     modal(d)
+    if (d === 'issue') {
+      setPriority('')
+      setRequiredDate('')
+    }
     explain('')
   }
   function show(list: Item[]) {
@@ -531,13 +555,16 @@ function Desk({ initial }: { initial: Workspace }) {
   function expected(record: Rdi) {
     return { id: record.id, version: record.version, state: record.state }
   }
-  async function investigate(id: string, from = w) {
+  async function investigate(id: string, from = w, retryVerification?: string) {
     setLimits((prev) => ({ ...prev, [id]: undefined }))
     report((p) => ({ ...p, [id]: [] }))
     run((p) => ({ ...p, [id]: 'busy' }))
     try {
-      const fresh = await api('analyze', { id, attemptId: crypto.randomUUID() }, from, (line) =>
-        report((p) => ({ ...p, [id]: [...(p[id] || []), line] })),
+      const fresh = await api(
+        'analyze',
+        { id, attemptId: crypto.randomUUID(), retryVerification },
+        from,
+        (line) => report((p) => ({ ...p, [id]: [...(p[id] || []), line] })),
       )
       set((prev) =>
         prev.site.id !== from.site.id || prev.user.id !== from.user.id
@@ -637,7 +664,15 @@ function Desk({ initial }: { initial: Workspace }) {
     popup('context')
     explain(i.text)
   }
+  function askRemoval(record?: ClosedRecord) {
+    setError('')
+    setRemoval(record)
+  }
   function action(kind: string) {
+    if (kind === 'deleteClosed') {
+      askRemoval(w.closedRecords?.find((c) => c.rdiId === r?.id))
+      return
+    }
     if (kind === 'follow') {
       popup('follow')
       return
@@ -675,6 +710,7 @@ function Desk({ initial }: { initial: Workspace }) {
     perform(async () => {
       const updated = await call(kind, {
         ...expected(r),
+        ...(kind === 'issue' ? { emission: { priority, required: requiredDate } } : {}),
         ...(['close', 'return', 'justify'].includes(kind) ? { reason } : {}),
         ...(kind === 'justify' ? { currentIds: r.alerts.map((a) => a.current.id) } : {}),
       })
@@ -760,6 +796,7 @@ function Desk({ initial }: { initial: Workspace }) {
       limit={limits[issue.id]}
       error={updating ? undefined : progress[issue.id]}
       research={() => investigate(issue.id)}
+      retryVerification={(attemptId) => investigate(issue.id, w, attemptId)}
       createActions={
         view === 'research' &&
         mine &&
@@ -1040,7 +1077,7 @@ function Desk({ initial }: { initial: Workspace }) {
             </Editor>
           )}
           {(view === 'tasks' || view === 'list') && (
-            <List key={view} w={w} tasks={view === 'tasks'} open={open} resume={resume} />
+            <List key={view} w={w} tasks={view === 'tasks'} open={open} resume={resume} remove={askRemoval} />
           )}
           {view === 'docs' && (
             <Docs
@@ -1070,7 +1107,7 @@ function Desk({ initial }: { initial: Workspace }) {
       )}
       {dialog && (
         <Modal
-          wide={dialog === 'viewer' || dialog === 'upload' || dialog === 'template'}
+          wide={dialog === 'inspector' || dialog === 'viewer' || dialog === 'upload' || dialog === 'template'}
           close={() => {
             if (
               !bulkBusy &&
@@ -1094,6 +1131,7 @@ function Desk({ initial }: { initial: Workspace }) {
               editDocument: 'Editar documento',
               upload: doc ? 'Nueva revisión' : 'Cargar documentos',
               profile: credentials ? 'Cambiar perfil' : 'Mi cuenta',
+              inspector: 'Base de datos',
               site: 'Elegir obra',
               follow: 'Respuesta y seguimiento',
               history: 'Versiones y aprobaciones',
@@ -1111,6 +1149,7 @@ function Desk({ initial }: { initial: Workspace }) {
               <Viewer items={items} onCrop={saveCrop} saving={busy} />
             </div>
           )}
+          {dialog === 'inspector' && canInspect && <Inspector key={w.site.id} site={w.site} />}
           {dialog === 'profile' && (
             <>
               {credentials ? (
@@ -1133,6 +1172,11 @@ function Desk({ initial }: { initial: Workspace }) {
                     {w.user.name} · {roles[role]}
                     {w.account && <small>{w.account.email}</small>}
                   </p>
+                  {canInspect && (
+                    <button className="secondary" onClick={() => popup('inspector')}>
+                      <Database aria-hidden="true" /> Base de datos
+                    </button>
+                  )}{' '}
                   <button className="secondary" onClick={() => switchTo('logout')}>
                     <LogOut />
                     Cerrar sesión
@@ -1252,6 +1296,8 @@ function Desk({ initial }: { initial: Workspace }) {
             <DocumentEditor
               doc={doc}
               docs={w.docs}
+              records={w.closedRecords ?? []}
+              removeRecord={askRemoval}
               busy={busy}
               close={() => popup()}
               submit={(action, body) =>
@@ -1456,12 +1502,57 @@ function Desk({ initial }: { initial: Workspace }) {
                   )}
                 </>
               )}
-              {(dialog === 'sign' || dialog === 'issue') && <PrecedenceNotice sources={r.content.sources} />}
+              {(dialog === 'sign' || dialog === 'issue') && <PrecedenceNotice sources={documentSources(r)} />}
               {dialog === 'issue' && (
-                <p>
-                  Se asignará un folio y el PDF quedará inmutable en el registro de esta obra. La emisión no
-                  envía correos.
-                </p>
+                <>
+                  <p>
+                    Emisor · <strong>{w.user.name}</strong> · {roles.admin}
+                  </p>
+                  <p>Completa los dos campos obligatorios para emitir.</p>
+                  <div className="stack">
+                    <label className="field">
+                      Prioridad
+                      <select
+                        required
+                        value={priority}
+                        onChange={(e) => setPriority(e.target.value)}
+                        disabled={busy}
+                      >
+                        <option value="">Selecciona la prioridad</option>
+                        {priorities.map((p) => (
+                          <option key={p}>{p}</option>
+                        ))}
+                      </select>
+                      {r.content.form?.priority && (
+                        <small>Propuesta del borrador · {r.content.form.priority}</small>
+                      )}
+                    </label>
+                    <label className="field">
+                      Fecha requerida de respuesta
+                      <input
+                        type="date"
+                        required
+                        max="9999-12-31"
+                        value={requiredDate}
+                        onChange={(e) => setRequiredDate(e.target.validity.valid ? e.target.value : '')}
+                        disabled={busy}
+                      />
+                      {r.content.form?.required && (
+                        <small>Propuesta del borrador · {dateOnly(r.content.form.required)}</small>
+                      )}
+                    </label>
+                  </div>
+                  <p>
+                    Se asignará un folio y el PDF quedará inmutable en el registro de esta obra.{' '}
+                    {w.issueEmail ? (
+                      <>
+                        Recibirás el PDF final adjunto en <strong>{w.user.email}</strong>.
+                      </>
+                    ) : (
+                      'El envío por correo está desactivado.'
+                    )}
+                  </p>
+                </>
               )}
               {dialog === 'close' && <p>Se conservará el historial interno sin asignar un folio.</p>}
               {dialog === 'return' && (
@@ -1494,7 +1585,11 @@ function Desk({ initial }: { initial: Workspace }) {
                 </button>
                 <button
                   className="primary"
-                  disabled={busy || (!reason.trim() && !['sign', 'issue'].includes(dialog))}
+                  disabled={
+                    busy ||
+                    (dialog === 'issue' && (!priority || !requiredDate)) ||
+                    (!reason.trim() && !['sign', 'issue'].includes(dialog))
+                  }
                   onClick={() => confirm(dialog as Approval)}
                 >
                   {dialog === 'return' && returnToOffice
@@ -1505,6 +1600,28 @@ function Desk({ initial }: { initial: Workspace }) {
             </>
           )}
         </Modal>
+      )}
+      {removal && (
+        <ConfirmRemoval
+          record={removal}
+          docs={w.docs}
+          busy={busy}
+          close={() => askRemoval()}
+          confirm={() =>
+            perform(async () => {
+              await call('deleteClosed', {
+                id: removal.issueId,
+                draft: removal.rdiId ? { id: removal.rdiId, version: removal.version } : null,
+              })
+              setRemoval(undefined)
+              groupIds((ids) => ids.filter((id) => id !== removal.issueId))
+              if (view === 'editor') go('list')
+              notify('Registro eliminado. Los documentos se conservaron.')
+            })
+          }
+        >
+          {errorBox}
+        </ConfirmRemoval>
       )}
     </div>
   )

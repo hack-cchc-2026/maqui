@@ -2,7 +2,7 @@ export const labels = {
   site: 'Obra',
   folio: 'Folio',
   date: 'Fecha de emisión',
-  author: 'Solicitante',
+  author: 'Emisor (administrador de obra)',
   company: 'Empresa',
   projectId: 'ID del proyecto',
   contract: 'Nombre del contrato',

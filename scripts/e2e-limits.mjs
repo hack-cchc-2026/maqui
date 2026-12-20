@@ -56,6 +56,53 @@ try {
   assert.equal(await notice.count(), 0)
   assert.equal(attempts, 2)
   console.log('Aviso, actividad, observación conservada y segundo intento verificados en móvil.')
+  // Simulate an expired provider request, without running a model.
+  const data = await p.request.get(kit.url + '/api/work').then((response) => response.json())
+  const issue = data.issues[0]
+  const retry = crypto.randomUUID()
+  let verified = false
+  await p.route('**/api/work', async (route) => {
+    const req = route.request()
+    if (req.method() !== 'POST' || req.postDataJSON().action !== 'analyze') return route.fallback()
+    const body = req.postDataJSON()
+    assert.equal(body.id, issue.id)
+    if (!body.retryVerification) {
+      issue.finding = {
+        ...issue.finding,
+        outcome: 'review',
+        attemptId: retry,
+        retryUntil: Date.now() + 60000,
+        verified: false,
+        subject: 'Se agotó el tiempo de verificación',
+      }
+    } else {
+      assert.equal(body.retryVerification, retry)
+      assert.notEqual(body.attemptId, retry)
+      verified = true
+      issue.finding = {
+        ...issue.finding,
+        outcome: 'clear',
+        attemptId: body.attemptId,
+        retryUntil: undefined,
+        verified: true,
+        subject: 'Lectura confirmada',
+      }
+    }
+    await route.fulfill({
+      status: 200,
+      contentType: 'application/x-ndjson',
+      body: JSON.stringify(data) + '\n',
+    })
+  })
+  await click('Volver a investigar')
+  const retryButton = p.getByRole('button', { name: 'Reintentar verificación', exact: true })
+  await retryButton.waitFor()
+  assert(await p.evaluate(() => document.documentElement.scrollWidth <= innerWidth))
+  await retryButton.click()
+  await p.getByText('Lectura confirmada', { exact: true }).waitFor()
+  assert(verified)
+  assert.equal(await retryButton.count(), 0)
+  console.log('Reintento de la verificación vinculado al intento previo en móvil.')
 } finally {
   await kit.close()
 }

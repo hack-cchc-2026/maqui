@@ -1,7 +1,19 @@
+import { matchingPrecedence, documentSources } from '../lib/precedence'
 import { requiresHeight } from './vertical'
+import { availableReview } from './verification-retry'
 import { activeTemplate } from './templates'
-import type { PendingMember, Content, Doc, Event, Issue, Rdi, Topic, Workspace } from '../lib/types'
-import { demo, examples, hash, type Query, type Scope } from './db'
+import type {
+  ClosedRecord,
+  PendingMember,
+  Content,
+  Doc,
+  Event,
+  Issue,
+  Rdi,
+  Topic,
+  Workspace,
+} from '../lib/types'
+import { demo, examples, hash, sendsIssuedPdf, type Query, type Scope } from './db'
 import { activeSignatures, alerts, type Acknowledgement } from './workflow'
 
 type Aggregate = Pick<Rdi, 'id' | 'state' | 'version' | 'versions' | 'issueId'> & {
@@ -60,6 +72,12 @@ export async function workspace(ctx: Scope): Promise<Workspace> {
   const plans = new Set(docs.filter((d) => /plano|lámina|lamina/i.test(d.type)).map((d) => d.id))
   for (const issue of issues) {
     const f = issue.finding
+    if (f && f.outcome === 'review') {
+      // Retry availability is never trusted from persisted or client data.
+      delete f.retryUntil
+      const until = availableReview(site.id, user, issue, docs)
+      if (until) f.retryUntil = until
+    }
     if (
       !f?.verified ||
       f.heightChecked ||
@@ -87,22 +105,75 @@ export async function workspace(ctx: Scope): Promise<Workspace> {
       actions: [],
     }
   }
+  const findings = new Map(issues.map((i) => [i.id, i.finding]))
   const rdis = data.map(({ timeline, updatedAt, issuedAt, folio, ...r }) => {
     const events = timeline.map((t) => t.e)
     const content = r.versions[r.version - 1]
     const ack = acceptedRevisions(timeline, r.version)
+    const additionalPrecedence =
+      r.state === 'issued'
+        ? events.findLast((e) => e.action === 'Emisión')?.emission?.precedence
+        : r.state === 'closed'
+          ? undefined
+          : matchingPrecedence(content.sources, findings.get(r.issueId))
     return {
       ...r,
       content,
+      ...(additionalPrecedence && { additionalPrecedence }),
       events,
       author: events[0].by,
       updatedAt: updatedAt.toISOString(),
       signatures: activeSignatures(events, r.state),
       ...(folio && issuedAt ? { folio, issuedAt: issuedAt.toISOString() } : {}),
-      alerts: r.state === 'issued' || r.state === 'closed' ? [] : alerts(content, docs, ack),
+      alerts:
+        r.state === 'issued' || r.state === 'closed'
+          ? []
+          : alerts({ ...content, sources: documentSources({ content, additionalPrecedence }) }, docs, ack),
     }
   })
+  // Other members' standalone observations remain private. Administration
+  // only needs the author, creation date and referenced revisions to manage them.
+  let closedRecords: ClosedRecord[] | undefined
+  if (user.role === 'admin' && !ctx.storage) {
+    const standalone = await q<{ id: string; author: string; created: Date; revisions: string[] }>(
+      `select i.id,m.name as author,i.created_at as created,
+        array(select distinct s->>'docId' from jsonb_array_elements(i.finding->'sources') s) as revisions
+       from rdif.issues i join rdif.members m on m.site_id=i.site_id and m.id=i.author_id
+       where i.site_id=$1 and i.closed and i.research_id is null
+       and not exists(select 1 from rdif.rdis r where r.site_id=i.site_id and r.issue_id=i.id)
+       order by i.created_at desc`,
+      [site.id],
+    )
+    const byId = new Map(issues.map((i) => [i.id, i]))
+    closedRecords = standalone.map((i) => ({
+      issueId: i.id,
+      rdiId: null,
+      version: null,
+      subject: byId.get(i.id)?.subject || 'Investigación sin borrador',
+      author: i.author,
+      date: i.created.toISOString(),
+      revisions: i.revisions,
+    }))
+    for (const r of rdis) {
+      const issue = byId.get(r.issueId)
+      if (r.state !== 'closed' || !issue?.closed) continue
+      closedRecords.push({
+        issueId: issue.id,
+        rdiId: r.id,
+        version: r.version,
+        subject: r.content.subject || 'RDI sin asunto',
+        author: r.author.name,
+        date: r.updatedAt,
+        revisions: [
+          ...new Set(
+            [...r.versions.flatMap((v) => v.sources), ...(issue.finding?.sources ?? [])].map((s) => s.docId),
+          ),
+        ],
+      })
+    }
+  }
   return {
+    closedRecords,
     template: await activeTemplate(ctx),
     user,
     site,
@@ -120,6 +191,7 @@ export async function workspace(ctx: Scope): Promise<Workspace> {
     rdis,
     mode: ctx.account ? 'account' : demo() ? 'demo' : 'supabase',
     account: ctx.account,
+    issueEmail: !!ctx.account && user.role === 'admin' && !!user.email && sendsIssuedPdf(),
     examples: examples(),
     ...analysisSettings(),
   }

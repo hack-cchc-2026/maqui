@@ -125,7 +125,9 @@ test('La lectura independiente exige confirmar la dirección, ambos extremos y e
           candidates: [],
           soundCalculation: true,
           reason: '',
-          readings: [{ source: 1, supported: true }],
+          readings: [
+            { source: 1, observed: 'Lectura de prueba de la fuente 1', supported: true, objection: null },
+          ],
           alturas: [{ ...axis, vista, recorteCompletoYLegible }],
         }
         return Response.json({

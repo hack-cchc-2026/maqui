@@ -47,8 +47,8 @@ export class LunaUsageMeter {
     }
   }
 
-  snapshot(): LunaUsage {
-    const calls = this.calls.map((call) => ({ ...call }))
+  snapshot(previous: LunaCall[] = []): LunaUsage {
+    const calls = [...previous, ...this.calls].map((call) => ({ ...call }))
     const sum = (key: 'input' | 'output' | 'total' | 'cached' | 'reasoning') =>
       calls.reduce((n, call) => n + (call[key] ?? 0), 0)
     return {

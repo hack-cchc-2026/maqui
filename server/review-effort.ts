@@ -68,6 +68,12 @@ export function reviewEffort(
     ].join(' '),
   )
   if (qualified.test(scope) || complex.test(scope)) return 'high'
+  if (
+    row.kind === 'diametro' &&
+    (/\b(?:wc|lavamanos|artefactos?|rotulos?|flechas?|identifica\w*|ramal(?:es)?)\b/.test(scope) ||
+      readings.some(({ original }) => original.proof || original.anchors?.some((a) => a.layered)))
+  )
+    return 'high'
   const height = row.kind === 'alto'
   if (height && (!requiresHeight(observation) || readings.filter((r) => r.original.drawing).length !== 1))
     return 'high'

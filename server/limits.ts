@@ -5,9 +5,10 @@ export const budget = {
   calls: 22,
   turns: 17,
   characters: 18_000_000,
-  durationMs: 110_000,
+  durationMs: 180_000,
   operationMs: 18_000,
-  requestMs: 40_000,
+  requestMs: 60_000,
+  verificationMs: 75_000,
   corrections: 2,
   catalog: 120,
   history: 80,
@@ -42,6 +43,10 @@ const guidance = {
     'El proveedor no respondió en el plazo de ' +
     budget.requestMs / 1000 +
     ' segundos por solicitud. Espera un momento antes de reintentar.',
+  verificationMs:
+    'El proveedor no respondió en los ' +
+    budget.verificationMs / 1000 +
+    ' segundos de la segunda lectura. La propuesta sigue sin verificar.',
   corrections:
     'Tras ' +
     budget.corrections +

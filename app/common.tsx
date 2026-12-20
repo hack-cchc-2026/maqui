@@ -236,6 +236,7 @@ export const sourceItem = (source: Source): Item => {
     page: s.page,
     rect: s.rect,
     marks: s.marks,
+    annotations: s.annotations,
     docId: s.docId,
     criterion: [s.value, s.criterion].filter(Boolean).join(' · '),
   }

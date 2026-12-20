@@ -1,3 +1,4 @@
+import { documentSources } from '../lib/precedence'
 import { seriesState } from '../lib/document-edit'
 import { canFollow, followEvent } from '../lib/rdi-form'
 import { rememberAnswer } from './context'
@@ -13,6 +14,7 @@ import {
   demo,
   accounts,
   signatureMailer,
+  sendsIssuedPdf,
   addDocument,
   hash,
   readFileBytes,
@@ -21,11 +23,12 @@ import {
   type Scope,
   type Session,
 } from './db'
-import { queueSignature } from './signature-notices'
+import { queueIssuedPdf, queueTaskNotice } from './signature-notices'
 import { workspace, persist, insertTopic, documents } from './repository'
 import { advance, alerts, draft, responsible, event, withCrop } from './workflow'
 import { analyze, split } from './analysis'
-import { conflicts, place, kind, openingCode } from './topics'
+import { forgetReview, reviewBinding, saveReview, takeReview, type ReviewPacket } from './verification-retry'
+import { conflicts, place, kind, openingCode, draftConflict } from './topics'
 import { activeTemplate, changeTemplate, renderForSite } from './templates'
 import { inspectPdf } from './pdf'
 import { loadIndexes, prepareIndex, storeIndex } from './index-store'
@@ -100,13 +103,28 @@ async function research(
   id: string,
   crop?: Crop,
   report?: (line: string) => void,
-  attemptId?: string,
+  attemptId: string = crypto.randomUUID(),
+  retryVerification?: string,
 ) {
   const token = crypto.randomUUID()
-  const input = await scoped(session, true, async (ctx) => {
+  const { input, binding, retry } = await scoped(session, true, async (ctx) => {
     const w = await workspace(ctx)
     const issue = openIssue(w, id)
     const docs = w.docs.filter((d) => d.current)
+    const binding = reviewBinding(w.site.id, w.user, issue, docs)
+    if (retryVerification) {
+      ensure(
+        !crop && attemptId !== retryVerification,
+        'La verificación requiere el recorte original y un intento nuevo.',
+        422,
+      )
+      ensure(
+        process.env.RDIF_AI === 'openai' &&
+          issue.finding?.outcome === 'review' &&
+          issue.finding.attemptId === retryVerification,
+        'La investigación cambió. Actualiza la ficha antes de continuar.',
+      )
+    }
     if (crop)
       ensure(
         docs.some((d) => d.id === crop.docId && d.pages >= crop.page),
@@ -114,32 +132,56 @@ async function research(
         422,
       )
     await ctx.q('update rdif.issues set research_id=$3 where site_id=$1 and id=$2', [w.site.id, id, token])
+    const retry = retryVerification ? takeReview(binding, retryVerification) : undefined
+    ensure(
+      !retryVerification || retry,
+      'La verificación guardada venció, ya está en uso o cambiaron los antecedentes. Vuelve a investigar.',
+    )
+    if (!retryVerification) forgetReview(w.site.id, id)
     return {
-      issue,
-      docs,
-      issued: w.rdis.filter((r) => r.state === 'issued'),
-      crop,
+      binding,
+      retry,
+      input: {
+        issue,
+        docs,
+        issued: w.rdis.filter((r) => r.state === 'issued'),
+        crop,
+      },
     }
   })
   report?.('Obra y permisos verificados · ' + input.docs.length + ' revisiones vigentes')
-  const finding = await analyze({
-    report,
-    ...input,
-    loadIndex:
-      demo() || accounts()
-        ? async (ids) => {
-            allowed(ids.every((id) => input.docs.some((d) => d.id === id)))
-            return scoped(session, false, ({ q, site }) => loadIndexes(q, site.id, ids))
-          }
-        : undefined,
-    read: async (docId) => {
-      allowed(input.docs.some((d) => d.id === docId))
-      return researchFile(session, docId)
+  let suspended: ReviewPacket | undefined
+  const finding = await analyze(
+    {
+      report,
+      ...input,
+      loadIndex:
+        demo() || accounts()
+          ? async (ids) => {
+              allowed(ids.every((id) => input.docs.some((d) => d.id === id)))
+              return scoped(session, false, ({ q, site }) => loadIndexes(q, site.id, ids))
+            }
+          : undefined,
+      read: async (docId) => {
+        allowed(input.docs.some((d) => d.id === docId))
+        return researchFile(session, docId)
+      },
     },
-  })
+    {
+      retry: retry?.packet,
+      suspend: (packet) => {
+        suspended = packet
+      },
+    },
+  )
   await scoped(session, true, async (ctx) => {
     const w = await workspace(ctx)
-    openIssue(w, id)
+    const current = openIssue(w, id)
+    if (retry || suspended)
+      ensure(
+        isDeepStrictEqual(binding, reviewBinding(w.site.id, w.user, current, w.docs)),
+        'Cambió la observación o la documentación durante la verificación. Vuelve a investigar.',
+      )
     for (const s of finding.sources) {
       ensure(
         input.docs.some(
@@ -180,19 +222,15 @@ async function research(
     )
     ensure(saved.length, 'La observación cambió. Se ignoró el resultado anterior.')
   })
+  if (suspended && finding.outcome === 'review') saveReview(binding, attemptId, suspended, retry?.until)
 }
 
 function checkEdit(content: Rdi['content'], issue: Issue, previous: Rdi) {
-  ensure(
-    [content.text, content.question, content.subject].every((text) => split(text).length <= 1),
-    oneCase,
-    422,
-  )
+  const conflict = draftConflict(content)
+  if (conflict) throw new Problem(oneCase + ' Revisa ' + conflict + '.', 422)
   const identified = [content.text, content.question]
   const types = new Set(identified.map(kind).filter(Boolean))
   const codes = new Set(identified.map(openingCode).filter(Boolean))
-  ensure(types.size <= 1 && codes.size <= 1, oneCase, 422)
-  ensure(!conflicts(place(content.text), place(content.question)), oneCase, 422)
   if (content.sources.length) {
     const subject = kind(issue.text)
     const code = openingCode(issue.text)
@@ -269,14 +307,16 @@ async function transition(ctx: Scope, w: Workspace, input: Extract<Command, { ve
   if (input.action === 'sign' || input.action === 'issue') {
     // Lectura fresca, bajo el mismo bloqueo que publica nuevas revisiones.
     const latest = await documents(ctx)
-    const original = alerts(r.content, w.docs)
+    const cited = { ...r.content, sources: documentSources(r) }
+    const original = alerts(cited, w.docs)
     ensure(
-      isDeepStrictEqual(alerts(r.content, latest), original),
+      isDeepStrictEqual(alerts(cited, latest), original),
       'Cambió una fuente. Vuelve a comparar las revisiones.',
     )
   }
   await persist(q, site.id, next, r, ack, pdfId)
-  if (input.action === 'sign' && ctx.account && signatureMailer()) await queueSignature(ctx, next)
+  if (ctx.account && signatureMailer()) await queueTaskNotice(ctx, next)
+  if (input.action === 'issue' && ctx.account && sendsIssuedPdf()) await queueIssuedPdf(ctx, next)
 }
 
 // Resolve optional form defaults before taking the write lock. Use only
@@ -305,7 +345,7 @@ export async function execute(
     409,
   )
   if (input.action === 'analyze') {
-    await research(session, input.id, input.crop, report, input.attemptId)
+    await research(session, input.id, input.crop, report, input.attemptId, input.retryVerification)
     return scoped(session, false, workspace)
   }
   const defaults = input.action === 'create' ? await draftDefaults(session, input.id) : undefined
@@ -313,6 +353,9 @@ export async function execute(
     const { q, site, user } = ctx
     const extra: Extras = {}
     switch (input.action) {
+      case 'deleteClosed':
+        await deleteClosed(ctx, input)
+        break
       case 'cropFinding': {
         const w = await workspace(ctx)
         const issue = openIssue(w, input.id)
@@ -435,6 +478,7 @@ export async function execute(
               )!.next
             }
             await persist(q, site.id, r)
+            if (input.forward && ctx.account && signatureMailer()) await queueTaskNotice(ctx, r)
             extra.focus = r.id
           }
         } else if (input.action === 'dismiss') {
@@ -470,7 +514,13 @@ export async function execute(
     }
     return { ...(await workspace(ctx)), ...extra }
   })
-  if (input.action === 'sign') signatureMailer()?.wake()
+  if (input.action === 'deleteClosed' || input.action === 'context' || input.action === 'dismiss')
+    forgetReview(result.site.id, input.id)
+  if (
+    ['sign', 'issue', 'forward', 'return'].includes(input.action) ||
+    (input.action === 'create' && input.forward)
+  )
+    signatureMailer()?.wake()
   return result
 }
 
@@ -521,6 +571,51 @@ async function checkedPdf(file: File) {
   return { bytes, pages: info.pages, index }
 }
 
+// scoped(..., true) holds the site's write lock through the entire operation.
+// A closed issue may still have an issued RDI. Never infer eligibility from
+// the issue flag alone, nor remove a citation without its complete record.
+async function deleteClosed(ctx: Scope, input: Extract<Command, { action: 'deleteClosed' }>) {
+  const { q, site, user } = ctx
+  allowed(user.role === 'admin' && !ctx.storage)
+  const key = [site.id, input.id]
+  const [record] = await q<{ id: string | null; state: string | null; version: number | null }>(
+    `select r.id,r.state,r.version from rdif.issues i
+     left join rdif.rdis r on r.site_id=i.site_id and r.issue_id=i.id
+     where i.site_id=$1 and i.id=$2 and i.closed and i.research_id is null
+       and r.folio is null and r.pdf_id is null and r.issued_at is null for update of i`,
+    key,
+  )
+  const changed =
+    'Solo se pueden eliminar registros cerrados sin emisión. Actualiza la lista y revisa la ficha.'
+  ensure(record, changed)
+  if (input.draft) {
+    const { id, version } = input.draft
+    ensure(record.state === 'closed' && record.id === id && record.version === version, changed)
+    const draftKey = [site.id, id]
+    await q(
+      `select set_config('rdif.delete_site',$1,true),set_config('rdif.delete_rdi',$2,true),
+      set_config('rdif.delete_actor',$3,true)`,
+      [site.id, id, user.id],
+    )
+    // Signature notices cascade with their event. The current-version FK
+    // is deferred until commit. A failed final check rolls everything back.
+    await q('delete from rdif.events where site_id=$1 and rdi_id=$2', draftKey)
+    await q('delete from rdif.citations where site_id=$1 and rdi_id=$2', draftKey)
+    await q('delete from rdif.versions where site_id=$1 and rdi_id=$2', draftKey)
+    const removed = await q(
+      `delete from rdif.rdis where site_id=$1 and id=$2 and issue_id=$3
+      and state='closed' and version=$4 returning id`,
+      [...draftKey, input.id, version],
+    )
+    ensure(removed.length === 1, changed)
+  } else ensure(record.id === null, changed)
+  const removed = await q(
+    'delete from rdif.issues where site_id=$1 and id=$2 and closed and research_id is null returning id',
+    key,
+  )
+  ensure(removed.length === 1, changed)
+}
+
 async function manageDocument(
   ctx: Scope,
   input: Extract<Command, { action: 'editDocument' | 'deleteDocument' }>,
@@ -553,7 +648,7 @@ async function manageDocument(
     )
     ensure(
       !cited.length,
-      'Una investigación o RDI cita esta fuente. Conserva el código, la revisión y el PDF. Para cambiar el archivo usa Nueva revisión.',
+      'Una investigación o RDI cita esta fuente. Revisa los registros vinculados en Editar documento → Eliminar. Las fichas abiertas o emitidas conservan su respaldo.',
     )
   }
   async function remove() {

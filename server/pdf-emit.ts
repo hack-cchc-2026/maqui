@@ -1,8 +1,10 @@
 import { framedSource } from '../lib/evidence'
-import { precedenceNote } from '../lib/precedence'
+import { legend } from '../lib/annotations'
+import { annotatedImage } from './annotations'
+import { documentSources, precedenceNote } from '../lib/precedence'
 import { displayRevision } from '../lib/revision'
 import { rdiDescription } from '../lib/rdi-description'
-import { dateOnly, followEvent, impacts, priorities, outcomes } from '../lib/rdi-form'
+import { dateOnly, followEvent, impacts, priorities, outcomes, issuer, issuedForm } from '../lib/rdi-form'
 import fontkit from '@pdf-lib/fontkit'
 import { PDFDocument, rgb, type PDFPage, type PDFImage, type PDFFont } from 'pdf-lib'
 import { roles, type Site, type Rdi, type Source } from '../lib/types'
@@ -27,6 +29,24 @@ const dateTime = new Intl.DateTimeFormat('es-CL', {
   timeZone: 'America/Santiago',
 })
 export const date = (value: string) => dateTime.format(new Date(value))
+
+// Una referencia identifica el respaldo. Las lecturas pertenecen a la
+// descripción y a los recortes, incluso cuando varias apuntan a la misma página.
+export function referenceLabels(sources: Source[]) {
+  const groups = new Map<string, Set<number>>()
+  for (const s of sources) {
+    if (s.kind !== 'used' || s.precedence) continue
+    const key = s.code + ' / Rev. ' + displayRevision(s.rev)
+    const pages = groups.get(key) ?? new Set<number>()
+    pages.add(s.page)
+    groups.set(key, pages)
+  }
+  return Array.from(
+    groups,
+    ([key, pages]) =>
+      key + (pages.size === 1 ? ' / Pág. ' : ' / Págs. ') + [...pages].sort((a, b) => a - b).join(', '),
+  )
+}
 
 export function typesetter(font: PDFFont) {
   const chars = new Set(font.getCharacterSet())
@@ -93,10 +113,11 @@ export async function renderRdi(
   pdf.setTitle(folio + ' · ' + site.name)
   pdf.setAuthor('RDI Facil')
   pdf.setLanguage('es-CL')
-  const form = c.form ?? {}
+  const form = issuedForm(rdi)
+  const admin = issuer(rdi)
   const tracking = followEvent(rdi)
   const follow = tracking?.follow
-  const note = precedenceNote(c.sources)
+  const note = precedenceNote(documentSources(rdi))
   const sources = c.sources.filter((s) => s.kind === 'used' && !s.precedence)
   const details = sources.map(framedSource).filter((s) => s.attached)
   const extras: { heading: string; value: string }[] = []
@@ -233,7 +254,11 @@ export async function renderRdi(
   }
   async function imageOf(s: Source) {
     if (!readDetail || !s.rect) throw Error('Falta el plano del recorte adjunto.')
-    return pdf.embedPng(await readDetail(s))
+    const raw = await readDetail(s)
+    if (!s.annotations?.length) return pdf.embedPng(raw)
+    const proof = await annotatedImage(raw, s.annotations)
+    if (!proof) throw Error('No se pudieron reproducir las marcas verificadas.')
+    return pdf.embedPng(proof.image)
   }
   function picture(s: Source, image: PDFImage, x: number, y: number, w: number, h: number) {
     const fit = image.scaleToFit(w, h)
@@ -265,8 +290,8 @@ export async function renderRdi(
   label('Materia', 30, 167)
   block('Materia', c.subject, 96, 154, 267, 20, 9, bold)
   label('A.2   IDENTIFICACIÓN DEL EMISOR', 375, 97)
-  field('Nombre', rdi.author.name, 369, 100, 202, 54, 18)
-  field('Cargo', roles[rdi.author.role], 369, 118, 202, 54, 18)
+  field('Nombre', admin?.name, 369, 100, 202, 54, 18)
+  field('Cargo', roles.admin, 369, 118, 202, 54, 18)
   field('Emisión', issuedAt ? date(issuedAt) : 'Sin emitir', 369, 136, 202, 54, 18)
   field('Dirigida a', form.recipient, 369, 154, 202, 54, 20)
   box(24, 175, 547, 20)
@@ -291,49 +316,42 @@ export async function renderRdi(
     rw = 532 - firstWidth
   label('REFERENCIAS Y RESPALDOS', rx, 311)
   if (!sources.length) draw('Sin fuentes verificadas.', rx, 331, 8)
-  // The evidence review retains the rationale. The form needs only the locator
-  // and reading. Multiple readings of one page share the same locator.
-  const refs = new Map<string, Set<string>>()
-  for (const s of sources) {
-    const key = ref(s)
-    const readings = refs.get(key) ?? new Set<string>()
-    // A short text-only reading may be the sole evidence for a nonnumeric
-    // detail. Do not let explanatory notes generate a continuation sheet.
-    const reading = s.value?.trim() || (s.note.length <= 100 && !s.note.includes('\n') ? s.note.trim() : '')
-    if (reading) readings.add(reading)
-    refs.set(key, readings)
-  }
-  const rows = Math.min(4, refs.size)
-  const rowHeight = Math.min(56, Math.floor((note ? 73 : 118) / Math.max(1, rows)))
-  for (const [i, [key, readings]] of [...refs].entries()) {
-    const text = [...readings].join('\n')
-    if (i >= rows) {
-      extras.push({ heading: key, value: text })
-      continue
+  const refs = referenceLabels(sources)
+  // Medir el espacio real de la columna, que se estrecha si hay un recorte.
+  // Reservar la nota aparte y pasar a continuación solo referencias completas.
+  const noteText = note ? note.guidance + '\n' + note.references : ''
+  const noteHeight = note ? Math.min(76, Math.ceil(wrap(noteText, 8, rw).length * 9.7) + 4) : 0
+  const noteTop = 432 - noteHeight - (note ? 15 : 0)
+  const room = noteTop - 317
+  let top = 317
+  for (let size = 9; refs.length && size >= 7; size -= 0.5) {
+    const leading = size + 2
+    const rows = refs.map((entry) => wrapBold(entry, size, rw))
+    const height = rows.reduce((total, lines) => total + lines.length * leading, 0)
+    if (height > room && size > 7) continue
+    const gap = Math.max(0, Math.min(9, (room - height) / rows.length))
+    for (const [i, lines] of rows.entries()) {
+      if (height > room && top + lines.length * leading + 11 > noteTop) {
+        extras.push({ heading: 'Referencias y respaldos', value: refs.slice(i).join('\n') })
+        draw('Más referencias en la continuación', rx, top + 7, 7, bold, teal)
+        top += 11
+        break
+      }
+      if (i && gap >= 5) rule(rx, top, rw)
+      top += gap / 2
+      for (const line of lines) {
+        draw(line, rx, top + size, size, bold, teal)
+        top += leading
+      }
+      top += gap / 2
     }
-    const top = 315 + i * rowHeight
-    if (i) rule(rx, top, rw)
-    if (note && rowHeight < 26) {
-      block(
-        'Referencia',
-        [key, text].filter(Boolean).join(' · '),
-        rx,
-        top + 1,
-        rw,
-        rowHeight - 2,
-        8,
-        bold,
-        teal,
-      )
-      continue
-    }
-    block('Referencia', key, rx, top + 1, rw, 12, 8.6, bold, teal)
-    block(key, text, rx, top + 13, rw, rowHeight - 14, 8.4)
+    break
   }
   if (note) {
-    rule(rx, 389, rw)
-    draw('NOTA DE PRELACIÓN DOCUMENTAL', rx, 399, 8, bold, rgb(0.46, 0.24, 0.04))
-    block('Nota de prelación documental', note.guidance + '\n' + note.references, rx, 401, rw, 33, 8)
+    const y = Math.min(noteTop, Math.max(339, top) + 8)
+    rule(rx, y, rw)
+    draw('NOTA DE PRELACIÓN DOCUMENTAL', rx, y + 11, 8, bold, rgb(0.46, 0.24, 0.04))
+    block('Nota de prelación documental', noteText, rx, y + 15, rw, noteHeight, 8)
   }
   box(24, 436, 547, 21)
   label('A.5   ADJUNTOS', 30, 449)
@@ -466,7 +484,18 @@ export async function renderRdi(
     newPage('RECORTE DEL PLANO   /   ' + (i + 1) + ' DE ' + details.length)
     block('Referencia', ref(s), 30, 124, 535, 25, 11, bold, teal)
     box(24, 154, 547, 552)
-    picture(s, image, 30, 160, 535, 540)
+    const marks = s.annotations ?? []
+    const h = 540 - marks.length * 23
+    picture(s, image, 30, 160, 535, h)
+    marks.forEach((m, j) => {
+      const y = 160 + h + j * 23
+      const { name, color } = legend[m.kind]
+      const tint = rgb(
+        ...([1, 3, 5].map((n) => parseInt(color.slice(n, n + 2), 16) / 255) as [number, number, number]),
+      )
+      block('Marca', j + 1 + ' · ' + name, 35, y, 105, 23, 9, bold, tint)
+      block('Rótulo', m.label, 145, y, 410, 23, 9)
+    })
     label('LECTURA DEL DETALLE', 30, 727)
     block('Detalle del plano', s.value || s.note, 30, 732, 530, 60, 10, bold)
   }

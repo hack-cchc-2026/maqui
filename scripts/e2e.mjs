@@ -38,7 +38,7 @@ async function handoff(role) {
 }
 async function waitAnalysis() {
   const answer = p.locator('.findings .highlight,.findings [role=alert]').first()
-  await answer.waitFor({ timeout: 145000 })
+  await answer.waitFor({ timeout: 215000 })
   assert.equal(await p.locator('.findings [role=alert]').count(), 0, await answer.innerText())
 }
 async function canvas() {
@@ -137,6 +137,8 @@ async function main() {
   await p.locator('dialog del').filter({ hasText: 'Coordinación' }).first().waitFor()
   await capture('05-versiones', false)
   await ui.click('Cerrar')
+  await ui.btn('Devolver al autor').waitFor()
+  await ui.btn('Cerrar sin emitir').waitFor()
   await ui.sign()
   await capture('06-firmas')
   await ui.finish()
@@ -153,6 +155,8 @@ async function main() {
   const text = execFileSync('pdftotext', [file, '-'], { encoding: 'utf8' })
   for (const token of [folio, 'Definición', 'A-103', 'E-203', '200 mm', 'Camila', 'Diego', 'Valentina'])
     assert(text.includes(token), 'Falta ' + token)
+  assert.match(text.replace(/\s+/g, ' '), /Nombre Valentina Rojas/)
+  assert.match(text, /20-02-2027/)
   const proof = await p.request.get(kit.url + '/api/work').then((r) => r.json())
   const issued = proof.rdis.find((d) => d.folio === folio)
   assert.deepEqual(

@@ -119,19 +119,26 @@ test('El par inicial usa páginas físicas y el segundo lector recibe los origin
         .map((item: { image_url: string }) => item.image_url)
       assert.deepEqual(originals, images)
       const verdict = {
-        visibleDetails: [1],
+        details: [{ source: 1, legible: true, obstacle: '' }],
         evidence: 'conflict',
         resolution: 'needs_definition',
         requestRequired: true,
         readings: [
-          { source: 1, supported: true },
-          { source: 2, supported: agree },
+          { source: 1, observed: 'Lectura de prueba de la fuente 1', supported: true, objection: null },
+          {
+            source: 2,
+            observed: 'Lectura de prueba de la fuente 2',
+            supported: agree,
+            objection: agree
+              ? null
+              : { claim: 'Medida asignada', problem: 'La cota corresponde al elemento vecino.' },
+          },
         ],
         coversScope: true,
         faithful: true,
         candidates: [],
         soundCalculation: true,
-        reason: 'Comprobar material',
+        reason: '',
       }
       return Response.json({
         usage: {

@@ -27,6 +27,8 @@ const terms = (s: string) =>
     .normalize('NFD')
     .replace(/\p{M}/gu, '')
     .toLowerCase()
+    .replace(/\bw\.?\s*c\b\.?/g, 'wc')
+    .replace(/\bdesc\.(?=\s|$)/g, 'descarga')
     .replace(/\b([a-z]{1,3})-?0*(\d+)\b/g, '$1$2')
     .replace(/\btapacan(?:es)?\b/g, 'tapaca')
     .replace(/\b(?:pasamanos?|barandillas?)\b/g, 'baranda')
@@ -34,7 +36,9 @@ const terms = (s: string) =>
     .replace(/\brotulo\b/g, 'contenido')
     .replace(/\bsimbologia\b/g, 'leyenda')
     .match(/[a-z]+\d*/g)
-    ?.filter((w) => !ignored.has(w) && (w.length >= 4 || w === 'tub' || w === 'osb' || /\d/.test(w)))
+    ?.filter(
+      (w) => !ignored.has(w) && (w.length >= 4 || w === 'wc' || w === 'tub' || w === 'osb' || /\d/.test(w)),
+    )
     .map((w) => w.replace(/([aeiou])s$/, '$1')) ?? []
 
 function contains([x, y, w, h]: Rect, p: Label) {
@@ -222,6 +226,22 @@ export function highlights(rows: Label[], area: Rect, claim: string): Rect[] {
 }
 
 // Las coordenadas solo seleccionan una vista. Nunca deducir magnitudes geométricas de ellas.
+// Frame repeated callouts together, including those with different values.
+// Their proximity helps select a view, never assign a diameter to a fixture.
+function diameterGroup(matches: { row: Label; keys: string[] }[], rows: Label[]): Rect | undefined {
+  for (const key of ['wc', 'lavamanos', 'lavaplato', 'sumidero', 'descarga', 'bajada', 'ramal']) {
+    const points = matches.filter((m) => m.keys.includes(key)).map((m) => m.row)
+    if (points.length < 2 || points.length > 12) continue
+    const x = Math.max(0, Math.min(...points.map((r) => r.x)) - 0.065)
+    const y = Math.max(0, Math.min(...points.map((r) => r.y)) - 0.055)
+    const right = Math.min(1, Math.max(...points.map((r) => r.x + (r.w || 0.04))) + 0.065)
+    const bottom = Math.min(1, Math.max(...points.map((r) => r.y)) + 0.06)
+    const box: Rect = [x, y, right - x, bottom - y]
+    if (box[2] > 0.48 || box[3] > 0.48) continue
+    if (rows.some((r) => contains(box, r) && /\d\s*(?:mm|cm)\b/i.test(r.text))) return box
+  }
+}
+
 export function spatialIndex(rows: Label[], codes: string[], query: string) {
   const wanted = new Set(terms(query.slice(0, 2000)))
   const titleQuery = asksForTitle(query)
@@ -258,6 +278,10 @@ export function spatialIndex(rows: Label[], codes: string[], query: string) {
     matches.push({ row, keys })
   }
   const regions: Region[] = []
+  if (!titleQuery && wanted.has('diametro')) {
+    const group = diameterGroup(matches, rows)
+    if (group) regions.push(describe(group, rows))
+  }
   if (anchors.length && anchors.length <= 10 && !wanted.has('contenido')) {
     const xs = anchors.map((a) => a.x),
       ys = anchors.map((a) => a.y)

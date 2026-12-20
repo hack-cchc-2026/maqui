@@ -223,6 +223,33 @@ function partition(segment: string): string[] {
   return [segment]
 }
 
+// A request to identify or verify what was just observed is part of that
+// decision. A new object, a second incident or a new location is not.
+function followsObservation(prev: string, part: string) {
+  const t = fold(part)
+  const request =
+    /^(?:¿\s*)?(?:(?:se solicita|solicito|favor de|favor|necesito|hay que)\s+)?(?:confirmar|verificar|aclarar|definir|revisar|precisar|determinar)\s+(.+)/.exec(
+      t,
+    )
+  if (!request || prev.includes('?') || conflicts(place(prev), place(part))) return false
+  const detail = request[1]
+  if (/\b(?:ademas|tambien|otr[oa]s?|por separado|fuga|falla|fisura|grieta)\b/.test(detail)) return false
+  const before = kind(prev)
+  if (kind(part) && kind(part) !== before) return false
+  if (openingCode(part) && openingCode(part) !== openingCode(prev)) return false
+  if (/^(?:si\s+)?(?:corresponden?|aplican?|son|es|se trata|deben? ser)\b/.test(detail)) return true
+  if (/^(?:su|sus|ese|esa|esos|esas|el mismo|la misma)\b/.test(detail)) return true
+  const property =
+    /^(?:el |la |los |las )?(diametro|ancho|espesor|altura|largo|material|pendiente|grado|seccion|longitud|medida)s?\b/.exec(
+      detail,
+    )
+  return (
+    !!property &&
+    new RegExp('\\b' + property[1] + 's?\\b').test(fold(prev)) &&
+    !/\b(?:de|del|para)\b/.test(detail.slice(property[0].length))
+  )
+}
+
 // A follow-up or operational consequence belongs to the previous observation.
 function continuation(prev: string, part: string) {
   const t = fold(part)
@@ -250,18 +277,74 @@ function continuation(prev: string, part: string) {
   )
 }
 
+// Only treat abbreviations as references in the right context. In
+// particular, a final "mm." can still precede a separate incident.
+function sentences(text: string) {
+  const parts: string[] = []
+  const formalQuestion = /^¿[^¿?\n]+\?$/.test(text)
+  // Ignore internal dots in short quoted drawing labels. Keep every
+  // original offset and slice the unchanged text for display and review.
+  const boundaries = text.replace(/«[^«»¿?!;\n]{1,80}»|“[^“”¿?!;\n]{1,80}”|"[^"¿?!;\n]{1,80}"/gu, (label) =>
+    label.replace(/\.(?=\s+\S)/gu, '·'),
+  )
+  let start = 0
+  for (const match of boundaries.matchAll(/(?<=[.!?])[^\S\n]+|[;\n]+/gu)) {
+    const left = text.slice(start, match.index).trim()
+    const end = match.index + match[0].length
+    // One formal question can list several technical references. Retain
+    // their punctuation for the verifier. partition still checks the
+    // elements and locations on either side of an internal semicolon.
+    if (formalQuestion) {
+      const right = fold(text.slice(end).trimStart())
+      const newRequest =
+        /^(?:y |e )?(?:ademas|tambien|otro|otra|aparte|por otra parte|que|como|cual|cuando|donde|quien|cuanto|confirmar|revisar|definir|verificar|se solicita)\b/
+      if (
+        !newRequest.test(right) &&
+        (/^(?:\d|[ø⌀]|(?:segun|ver|ref|plano|lamina|partida|pags?|pagina|seccion|numeral|ee\.?\s*tt|especificaciones|rev|detalle)\b)/.test(
+          right,
+        ) ||
+          (left.lastIndexOf('(') > left.lastIndexOf(')') && right.includes(')')))
+      )
+        continue
+    }
+    if (left.endsWith('.') && !/[;\n]/.test(match[0])) {
+      const token = fold(left.slice(-12))
+      const next = text.slice(end, end + 32)
+      if (
+        /\b(?:depto|dpto|dpt|dto|rev|pags?|art|ej|nro|ref|fig|mts?|n\.[tpf]\.[ntf]|ee\.\s*tt|e\.e\.t\.t|p\.v\.c)\.$/.test(
+          token,
+        )
+      )
+        continue
+      if (/\bee\.$/.test(token) && /^tt\./i.test(next)) continue
+      if (
+        /\b(?:desc|conex|alim|deriv|vent|inst)\.$/.test(token) &&
+        /^(?:de\s+)?(?:[A-ZÁÉÍÓÚ][A-ZÁÉÍÓÚ0-9.-]{1,10}\b|w\.?c\b|lavamanos\b|lavaplatos\b|inodoro\b)/.test(
+          next,
+        )
+      )
+        continue
+      if (/\b(?:pp?|sec|secc|num|cap|det|diam)\.$/.test(token) && /^\d/.test(next)) continue
+      if (/\blam\.$/.test(token) && /^[\p{L}-]*\s*\d/u.test(next)) continue
+      if (/\bw\.c\.$/.test(token) && !/^(?:[¿¡]|\b(?:ademas|tambien|otro|otra|aparte)\b)/.test(fold(next)))
+        continue
+    }
+    if (left) parts.push(left)
+    start = end
+  }
+  const last = text.slice(start).trim()
+  if (last) parts.push(last)
+  return parts
+}
+
 export function split(text: string): Topic[] {
   const input = text.trim().normalize('NFC')
   if (!input) return []
-  const segments = input
-    .replace(/^([^:!?\n]{2,120}):\s+/, (prefix, head: string) =>
+  const segments = sentences(
+    input.replace(/^([^:!?\n]{2,120}):\s+/, (prefix, head: string) =>
       !kind(head) && location(place(head)) ? head + '\n' : prefix,
-    )
-    .split(
-      /(?<!(?:depto|dpto|dpt|dto|rev|pág|págs|art|ej|nro|ref|fig|mts?|n\.[tpf]\.[ntf]|ee\.tt|e\.e\.t\.t)\.)(?<=[.!?])\s+|[;\n]+/iu,
-    )
-    .map((s) => s.trim())
-    .filter(Boolean)
+    ),
+  )
   const pieces: string[] = []
   const header: string[] = []
   for (const segment of segments) {
@@ -277,7 +360,7 @@ export function split(text: string): Topic[] {
         continue
       }
       const prev = pieces.at(-1)
-      if (prev && continuation(prev, part)) {
+      if (prev && (followsObservation(prev, part) || continuation(prev, part))) {
         pieces[pieces.length - 1] += ' ' + part
         continue
       }
@@ -358,4 +441,24 @@ export function split(text: string): Topic[] {
   return pieces.map((part) =>
     topic(shared && !conflicts(place(shared), place(part)) ? shared + ' ' + part : part),
   )
+}
+
+// The same check runs on the final wording before independent review and
+// again on the server when a proposal is applied or a draft is edited.
+export function draftConflict({
+  text,
+  question,
+  subject,
+}: {
+  text: string
+  question: string
+  subject: string
+}) {
+  if (split(text).length > 1) return 'la observación'
+  if (split(question).length > 1) return 'la pregunta'
+  if (split(subject).length > 1) return 'el asunto'
+  const pair = [text, question]
+  if (new Set(pair.map(kind).filter(Boolean)).size > 1) return 'el tipo de elemento'
+  if (new Set(pair.map(openingCode).filter(Boolean)).size > 1) return 'los códigos de los elementos'
+  if (conflicts(place(text), place(question))) return 'la ubicación'
 }

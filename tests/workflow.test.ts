@@ -39,7 +39,14 @@ const work = () => scoped(field, false, workspace)
 const lookup = (w: Workspace, id: string) => w.rdis.find((r) => r.id === id)!
 const ref = (r: Rdi) => ({ id: r.id, state: r.state, version: r.version })
 const step = async (user: Role, r: Rdi, action = 'sign', body: object = {}) =>
-  lookup(await request(user, action, { ...ref(r), ...body }), r.id)
+  lookup(
+    await request(user, action, {
+      ...ref(r),
+      ...(action === 'issue' ? { emission: { priority: 'Alta', required: '2027-02-20' } } : {}),
+      ...body,
+    }),
+    r.id,
+  )
 const single = async (user: Role = 'field', text = observation) => {
   const w = await request(user, 'split', { text, requestId: crypto.randomUUID() })
   assert.equal(w.ids?.length, 1)
@@ -171,6 +178,17 @@ test('Tres casos independientes, se cierran dos sin emitir, se protege el caso a
   })
   assert.equal(fresh.issues.find((i) => i.id === v)?.finding, undefined)
   assert.equal(fresh.issues.find((i) => i.id === p)?.closed, true)
+  assert.equal(fresh.closedRecords, undefined)
+  const adminView = await scoped({ userId: 'admin', siteId: 'robles' }, false, workspace)
+  const standalone = adminView.closedRecords?.find((t) => t.issueId === p)
+  assert.ok(standalone && !standalone.rdiId && standalone.revisions.length)
+  assert.equal(standalone.subject, 'Investigación sin borrador')
+  assert.ok(!adminView.issues.some((i) => i.id === p))
+  await assert.rejects(() => request('admin', 'deleteClosed', { id: v, draft: null }), /cerrados sin emisión/)
+  await assert.rejects(() => request('field', 'deleteClosed', { id: p, draft: null }), /permiso/)
+  const cleaned = await request('admin', 'deleteClosed', { id: p, draft: null })
+  assert.ok(!cleaned.closedRecords?.some((t) => t.issueId === p))
+  assert.ok((await work()).issues.some((issue) => issue.id === d))
   await request('field', 'dismiss', { id: v })
   const withSources = await withDoc()
   const r = await single('field', 'Necesito revisar la puerta en departamento 502')
@@ -230,6 +248,13 @@ test('Oficina devuelve al autor y política C conserva las firmas de las version
     active.signatures.map((s) => s.version),
     [3, 3, 4],
   )
+  assert.equal(active.state, 'approved')
+  for (const action of ['return', 'close']) {
+    await assert.rejects(step('admin', active, action, { reason: 'Solicitud posterior a la firma final' }), {
+      status: 403,
+    })
+  }
+  assert.deepEqual(lookup(await work(), active.id), active)
   active = await step('admin', active, 'save', {
     content: { ...active.content, subject: 'V-01 del baño, torre B, depto. 304' },
   })
@@ -268,6 +293,24 @@ test('Vigencia antes de cada firma y emisión, fallo transaccional, doble export
     b = await step('field', drafts[1])
   const c = await step('office', await step('field', drafts[2]))
   const d = await step('admin', await step('office', await step('field', drafts[3])))
+  // A new verified reading can include precedence after a draft has been prepared.
+  const spec = (await work()).docs.find((doc) => doc.current && doc.code === 'EETT')!
+  const clause = {
+    docId: spec.id,
+    code: spec.code,
+    rev: spec.rev,
+    page: 1,
+    kind: 'used',
+    precedence: true,
+    note: 'Los planos prevalecen sobre las especificaciones.',
+  }
+  await transaction(field, (q) =>
+    q(
+      `update rdif.issues set finding = finding || jsonb_build_object('verified',true,'sources',finding->'sources' || $3::text::jsonb) where site_id=$1 and id=$2`,
+      [field.siteId, d.issueId, JSON.stringify([clause])],
+    ),
+  )
+  assert.deepEqual(lookup(await work(), d.id).additionalPrecedence, [clause])
   const bytes = (await download(field, 'doc', 'a-103-04')).bytes
   const upload = async (code: string, rev: string, data: Uint8Array = bytes) =>
     request('office', 'upload', {
@@ -338,9 +381,60 @@ test('Vigencia antes de cada firma y emisión, fallo transaccional, doble export
   assert.equal(newAnalysis.issues.find((t) => t.id === b.issueId)?.finding?.outcome, 'clear')
   await step('office', b, 'close', { reason: 'Coinciden las dimensiones en la revisión 05.' })
   assert.equal(lookup(await work(), b.id).signatures.length, 1)
+  const removeClosed = { id: b.issueId, draft: { id: b.id, version: b.version } }
+  for (const role of ['field', 'office'] as const)
+    await assert.rejects(() => request(role, 'deleteClosed', removeClosed), /permiso/)
+  await assert.rejects(
+    () => request('admin', 'deleteClosed', { ...removeClosed, draft: null }),
+    /cerrados sin emisión/,
+  )
+  await assert.rejects(
+    () => request('admin', 'deleteClosed', { ...removeClosed, draft: { id: b.id, version: b.version + 1 } }),
+    /cerrados sin emisión/,
+  )
+  const otherSite = { userId: 'admin', siteId: 'sur' }
+  await assert.rejects(
+    () => execute(otherSite, command.parse({ ...otherSite, action: 'deleteClosed', ...removeClosed })),
+    /cerrados sin emisión/,
+  )
+  await assert.rejects(
+    () => transaction(field, (q) => q('delete from rdif.rdis where site_id=$1 and id=$2', ['robles', b.id])),
+    /historial está cerrado/,
+  )
+  const doc05 = updated.docs.find((doc) => doc.code === 'A-103' && doc.current)!
+  const removeRevision = {
+    id: doc05.id,
+    previous: seriesState(updated.docs, doc05.code),
+    promote: 'a-103-04',
+  }
+  await assert.rejects(() => request('admin', 'deleteDocument', removeRevision), /cita esta fuente/)
+  const afterRemoval = await request('admin', 'deleteClosed', removeClosed)
+  assert.ok(!lookup(afterRemoval, b.id) && !afterRemoval.issues.some((i) => i.id === b.issueId))
+  assert.ok(afterRemoval.docs.some((doc) => doc.id === doc05.id && doc.current))
+  await assert.rejects(() => request('admin', 'deleteClosed', removeClosed), /cerrados sin emisión/)
+  for (const table of ['versions', 'citations', 'events'])
+    assert.deepEqual(
+      await transaction(field, (q) =>
+        q('select 1 from rdif.' + table + ' where site_id=$1 and rdi_id=$2', ['robles', b.id]),
+      ),
+      [],
+    )
   const justify = {
     reason: 'Consulta explícita por la revisión histórica',
     currentIds: [lookup(updated, d.id).alerts[0].current.id],
+  }
+  for (const emission of [
+    undefined,
+    {},
+    { priority: 'Alta' },
+    { required: '2027-02-01' },
+    { priority: 'Alta', required: '2027-02-30' },
+    { priority: 'Otra', required: '2027-02-01' },
+  ]) {
+    assert.equal(
+      command.safeParse({ userId: 'admin', siteId: 'robles', action: 'issue', ...ref(d), emission }).success,
+      false,
+    )
   }
   await step('admin', d, 'justify', justify)
   await step('field', a, 'justify', justify)
@@ -369,13 +463,29 @@ test('Vigencia antes de cada firma y emisión, fallo transaccional, doble export
   await transaction(field, (q) => q('drop trigger test_replacement on rdif.files'))
   const [left, right] = await Promise.all([step('admin', d, 'issue'), step('admin', d, 'issue')])
   assert.equal(left.folio, 'RDI-015')
+  assert.deepEqual(left.events.at(-1)?.emission?.precedence, [clause])
+  assert.deepEqual(left.versions, d.versions)
+  assert.deepEqual(left.additionalPrecedence, [clause])
   assert.equal(right.folio, left.folio)
   const first = await download(field, 'rdi', d.id)
   assert.ok(first.bytes.byteLength > 500)
+  const { inspectPdf } = await import('../server/pdf')
+  const cover = (await inspectPdf(first.bytes, 1)).text.replace(/\s+/g, ' ')
+  assert.match(cover, /NOTA DE PRELACIÓN DOCUMENTAL/)
+  assert.match(cover, /EETT Rev\./)
+  assert.match(cover, /20-02-2027/)
   await upload('A-103', '06')
   await assert.rejects(() => step('field', a), /fuente/)
   await assert.rejects(() => step('field', a, 'justify', justify), /revisión/)
   const history = lookup(await work(), d.id)
+  await assert.rejects(
+    () => request('admin', 'deleteClosed', { id: d.issueId, draft: { id: d.id, version: d.version } }),
+    /cerrados sin emisión/,
+  )
+  await assert.rejects(
+    () => request('admin', 'deleteClosed', { id: d.issueId, draft: null }),
+    /cerrados sin emisión/,
+  )
   assert.equal(history.alerts.length, 0)
   assert.deepEqual(history.content.sources.find((s) => s.code === 'A-103')?.rev, '04')
   assert.deepEqual((await download(field, 'rdi', d.id)).bytes, first.bytes)
@@ -461,6 +571,8 @@ test('Seguimiento posterior, con permisos, historial por registro y emisión inm
   r = await step('office', r)
   r = await step('admin', r)
   r = await step('admin', r, 'issue')
+  assert.equal(r.content.form?.priority, 'Media')
+  assert.deepEqual(r.events.at(-1)?.emission, { priority: 'Alta', required: '2027-02-20' })
   const bytes = (await download(session, 'rdi', r.id)).bytes
   await assert.rejects(download(session, 'follow', r.id), /seguimiento/)
   await assert.rejects(annotate('field', r), /permiso/)

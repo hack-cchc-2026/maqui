@@ -1,7 +1,7 @@
 import { validRect } from '../lib/evidence'
 import { MAX_DOCUMENT_PAGES } from '../lib/document-limits'
 import { labels } from '../lib/template'
-import { requestFields, followFields } from './form-input'
+import { requestFields, followFields, emissionFields } from './form-input'
 import { z } from 'zod'
 
 export class Problem extends Error {
@@ -82,6 +82,18 @@ const source = z.strictObject({
   attached: z.literal(true).optional(),
   precedence: z.literal(true).optional(),
   marks: z.array(rect).min(1).max(6).optional(),
+  annotations: z
+    .array(
+      z.strictObject({
+        kind: z.enum(['discrepancia', 'confirmar', 'referencia']),
+        label: z.string().min(1).max(80),
+        rect,
+        badge: z.tuple([unit, unit]),
+      }),
+    )
+    .min(1)
+    .max(6)
+    .optional(),
   code: id,
   rev: id,
   kind: z.literal('used'),
@@ -159,6 +171,11 @@ export const command = z.discriminatedUnion('action', [
   z.strictObject({ action: z.literal('logout'), userId: id.optional(), siteId: id.optional() }),
   z.strictObject({ action: z.literal(['profile', 'site', 'dismiss']), ...target }),
   z.strictObject({
+    action: z.literal('deleteClosed'),
+    ...target,
+    draft: z.strictObject({ id, version: z.number().int().positive() }).nullable(),
+  }),
+  z.strictObject({
     action: z.literal('create'),
     ...target,
     forward: z.literal(true).optional(),
@@ -169,6 +186,7 @@ export const command = z.discriminatedUnion('action', [
   z.strictObject({
     action: z.literal('analyze'),
     attemptId: z.uuid().optional(),
+    retryVerification: z.uuid().optional(),
     ...target,
     crop: z.strictObject(region).optional(),
   }),
@@ -187,7 +205,8 @@ export const command = z.discriminatedUnion('action', [
   }),
   z.strictObject({ action: z.literal('cropDraft'), ...expected, ...framing }),
   z.strictObject({ action: z.literal('save'), ...expected, content }),
-  z.strictObject({ action: z.literal(['sign', 'issue', 'forward']), ...expected }),
+  z.strictObject({ action: z.literal(['sign', 'forward']), ...expected }),
+  z.strictObject({ action: z.literal('issue'), ...expected, emission: emissionFields }),
   z.strictObject({ action: z.literal(['return', 'close']), ...expected, reason: text }),
   z.strictObject({
     action: z.literal('justify'),

@@ -60,3 +60,23 @@ export async function checkMembership(req: NextRequest) {
   )
   allowed(valid.length > 0)
 }
+
+// The launcher sets the port only for the opt-in, loopback-only account server.
+// Next adds x-forwarded-* to ordinary local requests as well.
+export function localInspector(req: NextRequest) {
+  const port = process.env.RDIF_INSPECTOR_PORT
+  if (!accounts() || !port || !/^\d+$/.test(port) || process.env.RAILWAY_ENVIRONMENT || remote(req))
+    return false
+  const host = '127.0.0.1:' + port
+  const h = req.headers
+  if (h.get('host') !== host || h.has('forwarded') || h.has('x-real-ip')) return false
+  if ([...h.keys()].some((k) => k.startsWith('cf-'))) return false
+  const expected = {
+    'x-forwarded-for': '127.0.0.1',
+    'x-forwarded-host': host,
+    'x-forwarded-port': port,
+    'x-forwarded-proto': 'http',
+    origin: 'http://' + host,
+  }
+  return Object.entries(expected).every(([k, value]) => !h.has(k) || h.get(k) === value)
+}
