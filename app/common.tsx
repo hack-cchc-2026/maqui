@@ -158,7 +158,7 @@ export function SearchBox({
     </label>
   )
 }
-export function DocIcon({ doc }: { doc: Doc }) {
+function DocIcon({ doc }: { doc: Doc }) {
   const Icon = doc.type === 'Plano' ? Layers : doc.type === 'Referencia' ? BookOpen : FileText
   return (
     <span

@@ -4,9 +4,9 @@ import { insertTopic, persist } from './repository'
 import { draft, event } from './workflow'
 import { samples, renderRdi } from './pdf'
 
-export const names = { field: 'Camila Soto', office: 'Diego Muñoz', admin: 'Valentina Rojas' }
+const names = { field: 'Camila Soto', office: 'Diego Muñoz', admin: 'Valentina Rojas' }
 const localIds = { field: 'field', office: 'office', admin: 'admin' }
-export const site = { id: 'robles', name: 'Edificio Los Robles' }
+const site = { id: 'robles', name: 'Edificio Los Robles' }
 export async function seed(q: Query, storage?: Scope['storage'], ids: Record<Role, string> = localIds) {
   const actors: Record<Role, Member> = {
     field: { role: 'field', id: ids.field, name: names.field },

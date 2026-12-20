@@ -1,3 +1,4 @@
+import { MAX_DOCUMENT_BYTES } from '../lib/document-limits'
 import { rdiDescription } from '../lib/rdi-description'
 import { documentSources, precedenceNote } from '../lib/precedence'
 import { dateOnly, followEvent, issuer, issuedForm } from '../lib/rdi-form'
@@ -10,7 +11,7 @@ import { date, referenceLabels, renderRdi, typesetter, type DetailReader } from 
 import { pdfFonts } from './pdf-samples'
 
 async function background(bytes: Uint8Array) {
-  if (bytes.length > 16 * 1024 ** 2) throw new Error('La plantilla supera 16 MiB.')
+  if (bytes.length > MAX_DOCUMENT_BYTES) throw new Error('La plantilla supera 16 MiB.')
   if (Buffer.from(bytes.subarray(0, 5)).toString() !== '%PDF-') throw new Error('Encabezado PDF inválido.')
   const pdf = await PDFDocument.load(bytes, { updateMetadata: false }).catch(() => {
     throw new Error('Usa una plantilla PDF válida y sin cifrado.')

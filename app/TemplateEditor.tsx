@@ -1,5 +1,7 @@
 'use client'
 
+import { MAX_DOCUMENT_BYTES } from '../lib/document-limits'
+import { openPdf } from './browser-pdf'
 import { useRef, useState, type PointerEvent } from 'react'
 import { FileUp, Trash2 } from 'lucide-react'
 import { labels, styles as writingStyles, type Box } from '@/lib/template'
@@ -16,19 +18,11 @@ const fields = (Object.keys(labels) as Field[]).filter(
 )
 
 async function preview(file: File, canvas: HTMLCanvasElement) {
-  if (file.size > 16 * 1024 * 1024) return 'El PDF supera los 16 MiB.'
+  if (file.size > MAX_DOCUMENT_BYTES) return 'El PDF supera los 16 MiB.'
   const data = new Uint8Array(await file.arrayBuffer())
   if (String.fromCharCode(...data.subarray(0, 5)) !== '%PDF-') return 'Selecciona un archivo PDF.'
   const pdfjs = await import('pdfjs-dist')
-  pdfjs.GlobalWorkerOptions.workerSrc = '/pdf.worker.min.mjs'
-  const task = pdfjs.getDocument({
-    data,
-    cMapUrl: '/pdfjs/cmaps/',
-    standardFontDataUrl: '/pdfjs/standard_fonts/',
-    wasmUrl: '/pdfjs/wasm/',
-    iccUrl: '/pdfjs/iccs/',
-    maxImageSize: 25000000,
-  })
+  const task = openPdf(pdfjs, data)
   try {
     const pdf = await task.promise
     if (pdf.numPages !== 1) return 'La plantilla debe tener una sola página.'

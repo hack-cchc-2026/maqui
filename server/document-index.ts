@@ -2,7 +2,7 @@ import type { IndexedPage } from '../lib/types'
 import { enrich } from './technical-index'
 import { execFile } from 'node:child_process'
 import { createHash } from 'node:crypto'
-import { MAX_DOCUMENT_PAGES } from '../lib/document-limits'
+import { MAX_DOCUMENT_BYTES, MAX_DOCUMENT_PAGES } from '../lib/document-limits'
 
 type Page = { page: number; text: string; ocr?: boolean }
 type Hit = { page: number; snippet: string; score: number; matches: number }
@@ -78,7 +78,7 @@ const cache = new Map<string, IndexedPage[]>()
 const running = new Map<string, Promise<IndexedPage[]>>()
 const weight = (pages: Page[]) => pages.reduce((total, p) => total + p.text.length + 64, 0)
 export async function indexPdf(bytes: Uint8Array): Promise<IndexedPage[]> {
-  if (bytes.length > 16 * 1024 ** 2 || Buffer.from(bytes.subarray(0, 5)).toString() !== '%PDF-') return []
+  if (bytes.length > MAX_DOCUMENT_BYTES || Buffer.from(bytes.subarray(0, 5)).toString() !== '%PDF-') return []
   const hash = createHash('sha256').update(bytes).digest('hex')
   const cached = cache.get(hash)
   if (cached) {

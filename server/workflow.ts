@@ -12,7 +12,7 @@ const signatures: Partial<Record<State, Partial<Record<Role, State>>>> = {
   office: { office: 'admin' },
   admin: { admin: 'approved' },
 }
-export const policy = { allowAdminEdit: true }
+const policy = { allowAdminEdit: true }
 
 export function responsible(r: Rdi, user: Member) {
   switch (r.state) {

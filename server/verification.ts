@@ -29,7 +29,7 @@ export function publicText(value: string) {
     .replace(/\s+/g, ' ')
     .trim()
 }
-export function rooms(text: string) {
+function rooms(text: string) {
   return place(text).room?.split(' y ') ?? []
 }
 export function omittedScope(text: string, question: string) {

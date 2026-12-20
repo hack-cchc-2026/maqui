@@ -39,7 +39,7 @@ function shortSubject(matter: string) {
   return chars.length > 100 ? chars.slice(0, 99).join('') + '…' : matter
 }
 
-export function taskMessage(notice: Exclude<Notice, { kind: 'Emisión' }>, domain?: string) {
+function taskMessage(notice: Exclude<Notice, { kind: 'Emisión' }>, domain?: string) {
   const site = oneLine(notice.site)
   const matter = oneLine(notice.subject) || 'Borrador sin asunto'
   const actor = oneLine(notice.actor)

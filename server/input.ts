@@ -1,5 +1,5 @@
 import { validRect } from '../lib/evidence'
-import { MAX_DOCUMENT_PAGES } from '../lib/document-limits'
+import { MAX_DOCUMENT_BYTES, MAX_DOCUMENT_PAGES } from '../lib/document-limits'
 import { labels } from '../lib/template'
 import { requestFields, followFields, emissionFields } from './form-input'
 import { z } from 'zod'
@@ -123,10 +123,7 @@ const expected = {
 const role = z.enum(['field', 'office'])
 const textSnapshot = z.string().min(1).max(450000)
 const documentFields = { code: id.toUpperCase(), rev: id.toUpperCase(), title: id, type: id, discipline: id }
-const pdfFile = z
-  .file()
-  .min(5)
-  .max(16 * 1024 * 1024)
+const pdfFile = z.file().min(5).max(MAX_DOCUMENT_BYTES)
 export const command = z.discriminatedUnion('action', [
   z.strictObject({
     action: z.literal('createSite'),
@@ -143,10 +140,7 @@ export const command = z.discriminatedUnion('action', [
     action: z.literal('template'),
     ...auth,
     previous: z.union([z.literal(''), z.uuid()]),
-    file: z
-      .file()
-      .min(5)
-      .max(16 * 1024 * 1024),
+    file: z.file().min(5).max(MAX_DOCUMENT_BYTES),
     name: name.min(1).max(160),
     style: z.enum(['formal', 'direct', 'technical']),
     boxes: templateBoxes,

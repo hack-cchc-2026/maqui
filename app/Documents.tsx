@@ -1,3 +1,4 @@
+import { openPdf } from './browser-pdf'
 import { requestPage, paintRaster } from './raster'
 import { paintAnnotations } from '../lib/annotations'
 import type { Annotation } from '../lib/types'
@@ -81,15 +82,7 @@ export function PagePreview({
       }
       const [pdfjs, data] = await Promise.all([import('pdfjs-dist'), response.arrayBuffer()])
       if (signal.aborted) return
-      pdfjs.GlobalWorkerOptions.workerSrc = '/pdf.worker.min.mjs'
-      const task = pdfjs.getDocument({
-        data,
-        cMapUrl: '/pdfjs/cmaps/',
-        standardFontDataUrl: '/pdfjs/standard_fonts/',
-        wasmUrl: '/pdfjs/wasm/',
-        iccUrl: '/pdfjs/iccs/',
-        maxImageSize: 25000000,
-      })
+      const task = openPdf(pdfjs, data)
       const cancel = () => {
         void task.destroy().catch(() => {})
       }

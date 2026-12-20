@@ -1,5 +1,6 @@
 'use client'
 
+import { openPdf } from './browser-pdf'
 import {
   useCallback,
   useEffect,
@@ -529,16 +530,7 @@ function Pane({ item, onCrop, saving }: { item: ViewerItem } & CropControls) {
       }
       const [pdfjs, data] = await Promise.all([import('pdfjs-dist'), res.arrayBuffer()])
       if (controller.signal.aborted) return
-      pdfjs.GlobalWorkerOptions.workerSrc = '/pdf.worker.min.mjs'
-      task = pdfjs.getDocument({
-        data,
-        cMapUrl: '/pdfjs/cmaps/',
-        standardFontDataUrl: '/pdfjs/standard_fonts/',
-        wasmUrl: '/pdfjs/wasm/',
-        iccUrl: '/pdfjs/iccs/',
-        maxImageSize: 25000000,
-        stopAtErrors: true,
-      })
+      task = openPdf(pdfjs, data, { stopAtErrors: true })
       const loaded = await task.promise
       if (!controller.signal.aborted) setDoc(loaded)
     })().catch((e: unknown) => {

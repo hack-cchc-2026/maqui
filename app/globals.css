@@ -942,11 +942,6 @@ select,
   display: grid;
   margin-top: 16px;
 }
-.document .half {
-  display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 12px;
-}
 .document .bottom {
   border-top: 1px solid var(--line);
   margin-top: 20px;
@@ -1485,9 +1480,6 @@ dialog.wide {
   }
   .listrow > .docicon {
     display: none;
-  }
-  .document .half {
-    display: block;
   }
   .bar.wrap {
     gap: 9px;

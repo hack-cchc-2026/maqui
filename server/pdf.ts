@@ -1,7 +1,7 @@
 import { validRect } from '../lib/evidence'
 import { createHash } from 'node:crypto'
 import { spatialIndex, type Label } from './regions'
-import { MAX_DOCUMENT_PAGES } from '../lib/document-limits'
+import { MAX_DOCUMENT_BYTES, MAX_DOCUMENT_PAGES, MAX_IMAGE_PIXELS } from '../lib/document-limits'
 import { createCanvas } from '@napi-rs/canvas'
 import { join, sep } from 'node:path'
 import { z } from 'zod'
@@ -56,7 +56,7 @@ export async function inspectPdf(
   focusCodes: string[] = [],
   query = '',
 ) {
-  if (bytes.length > 16 * 1024 ** 2) throw new Error('El archivo supera 16 MiB.')
+  if (bytes.length > MAX_DOCUMENT_BYTES) throw new Error('El archivo supera 16 MiB.')
   if (!Buffer.from(bytes.subarray(0, 5)).equals(Buffer.from('%PDF-')))
     throw new Error('Falta el encabezado de un PDF válido.')
   if (!Number.isInteger(page) || page < 1) throw new Error('El número de página debe comenzar en 1.')
@@ -91,7 +91,7 @@ async function renderPdf(bytes: Uint8Array, page: number, rect?: Rect): Promise<
     useWorkerFetch: false,
     verbosity: 0,
     stopAtErrors: true,
-    maxImageSize: 25_000_000,
+    maxImageSize: MAX_IMAGE_PIXELS,
     canvasMaxAreaInBytes: 64 * 1024 ** 2,
   })
   try {

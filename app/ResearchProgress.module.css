@@ -105,7 +105,7 @@
 .panel details .events {
   margin-top: 8px;
 }
-.panel:has(~ .notice, ~ button, ~ p) {
+.panel:has(~ :global(.notice), ~ button, ~ p) {
   margin-bottom: 16px;
 }
 

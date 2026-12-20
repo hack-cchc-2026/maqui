@@ -49,7 +49,7 @@ const subjects = [
   /\b(?:rampas?)\b/,
   /\b(?:ductos?|conductos?)\b/,
 ]
-export function drawingSubject(query: string) {
+function drawingSubject(query: string) {
   if (asksForTitle(query)) return
   const q = fold(query)
   return subjects.find((r) => r.test(q))

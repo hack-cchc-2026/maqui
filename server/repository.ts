@@ -29,7 +29,7 @@ export async function documents({ q, site }: Scope) {
     [site.id],
   )
 }
-export function acceptedRevisions(timeline: Aggregate['timeline'], version: number) {
+function acceptedRevisions(timeline: Aggregate['timeline'], version: number) {
   return Object.assign({}, ...timeline.filter((t) => t.e.version === version && t.ack).map((t) => t.ack))
 }
 

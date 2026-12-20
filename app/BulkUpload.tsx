@@ -1,6 +1,7 @@
 'use client'
 
-import { MAX_DOCUMENT_PAGES } from '../lib/document-limits'
+import { openPdf } from './browser-pdf'
+import { MAX_DOCUMENT_BYTES, MAX_DOCUMENT_PAGES } from '../lib/document-limits'
 import { useId, useEffect, useRef, useState } from 'react'
 import { CheckCircle2, ChevronDown, ChevronRight, CloudUpload, ListFilter, X } from 'lucide-react'
 import { disciplines, documentTypes, planCode, titleBlockCells, suggestPdf } from '../lib/catalog'
@@ -37,20 +38,12 @@ type UploadRow = Row & { key: number; expanded?: boolean }
 const normalize = (value: string) => value.trim().toUpperCase()
 
 async function inspect(file: File, previous?: Doc): Promise<Row> {
-  if (file.size > 16 * 1024 * 1024) return { file, error: 'Supera el máximo de 16 MiB.' }
+  if (file.size > MAX_DOCUMENT_BYTES) return { file, error: 'Supera el máximo de 16 MiB.' }
   const data = new Uint8Array(await file.arrayBuffer())
   if (String.fromCharCode(...data.subarray(0, 5)) !== '%PDF-')
     return { file, error: 'El archivo debe ser un PDF.' }
   const pdfjs = await import('pdfjs-dist')
-  pdfjs.GlobalWorkerOptions.workerSrc = '/pdf.worker.min.mjs'
-  const task = pdfjs.getDocument({
-    data,
-    cMapUrl: '/pdfjs/cmaps/',
-    standardFontDataUrl: '/pdfjs/standard_fonts/',
-    wasmUrl: '/pdfjs/wasm/',
-    iccUrl: '/pdfjs/iccs/',
-    maxImageSize: 25000000,
-  })
+  const task = openPdf(pdfjs, data)
   try {
     const pdf = await task.promise
     if (pdf.numPages > MAX_DOCUMENT_PAGES)

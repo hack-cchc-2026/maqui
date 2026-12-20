@@ -23,7 +23,7 @@ export type Notice = Envelope &
     | { kind: 'Emisión'; folio: string; pdf: Uint8Array; sha256: string }
   )
 type Run = <T>(work: (q: Query) => Promise<T>) => Promise<T>
-export type Delivery = 'accepted' | 'retry' | 'rejected'
+type Delivery = 'accepted' | 'retry' | 'rejected'
 export type Send = (notice: Notice) => Promise<Delivery>
 
 // The event ordinal distinguishes an issued PDF from an earlier signature notice.

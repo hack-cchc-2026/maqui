@@ -88,7 +88,7 @@ export function PrecedenceNotice({ sources, show }: { sources: Source[]; show?: 
   )
 }
 
-export function Sources({ sources, show }: { sources: Source[]; show: (items: Item[]) => void }) {
+function Sources({ sources, show }: { sources: Source[]; show: (items: Item[]) => void }) {
   const { used, discarded, ignored } = evidenceGroups(sources)
   const hasValues = used.some((s) => s.value)
   function row(s: Source, index: number) {

@@ -9,7 +9,7 @@ const now = () => Math.floor(Date.now() / 1000)
 const expired = 'Tu sesión venció. Vuelve a ingresar.'
 const unavailable = 'No se pudo renovar la sesión con Supabase. Reintenta.'
 const prefix = 'v1_'
-export const renewable = (handle: string) => handle.startsWith(prefix)
+const renewable = (handle: string) => handle.startsWith(prefix)
 const key = (handle: string) => Buffer.from(handle.slice(prefix.length), 'base64url')
 type Credentials = { id: string; access: string; refresh: string; renewAt: number }
 type Stored = { account_id: string; sealed: string }

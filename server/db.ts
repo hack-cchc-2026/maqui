@@ -35,7 +35,7 @@ const roots = globalThis as typeof globalThis & {
 }
 export const signatureMailer = () => roots.rdifNotices
 export const sendsIssuedPdf = () => !!signatureMailer() && process.env.RDIF_ISSUE_EMAIL === '1'
-export const localQuery =
+const localQuery =
   (tx: Transaction): Query =>
   async <T>(sql: string, params?: Parameters<Query>[1]) =>
     (await tx.query<T>(sql, params)).rows
